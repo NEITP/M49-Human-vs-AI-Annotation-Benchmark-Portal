@@ -1,0 +1,219 @@
+BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//M49//Review Plan//VI
+CALSCALE:GREGORIAN
+X-WR-CALNAME:M49 - Deadline draft for review
+X-WR-TIMEZONE:Asia/Bangkok
+BEGIN:VEVENT
+UID:m49-C-01-2026@local.plan
+DTSTAMP:20261126T170000Z
+DTSTART;VALUE=DATE:20261128
+DTEND;VALUE=DATE:20261129
+SUMMARY:C-01 | Codex + bạn
+DESCRIPTION:DRAFT - deadline\, not measured work time. Scope một trang
+ \; đối chiếu yêu cầu gốc\, dataset\, lớp\, mẫu\, 5 vai tr
+ ò và deadline\; liệt kê phần chưa xác minh Dependencies: 
+STATUS:TENTATIVE
+TRANSP:TRANSPARENT
+END:VEVENT
+BEGIN:VEVENT
+UID:m49-AG-01-2026@local.plan
+DTSTAMP:20261126T170000Z
+DTSTART;VALUE=DATE:20261128
+DTEND;VALUE=DATE:20261129
+SUMMARY:AG-01 | Antigravity
+DESCRIPTION:DRAFT - deadline\, not measured work time. Báo cáo lỗi/r
+ ủi ro có đường dẫn\, mức độ và cách kiểm chứng\; n
+ êu rõ đâu là quan sát\, đâu là giả thuyết Dependencies: 
+STATUS:TENTATIVE
+TRANSP:TRANSPARENT
+END:VEVENT
+BEGIN:VEVENT
+UID:m49-C-02-2026@local.plan
+DTSTAMP:20261126T170000Z
+DTSTART;VALUE=DATE:20261129
+DTEND;VALUE=DATE:20261130
+SUMMARY:C-02 | Codex
+DESCRIPTION:DRAFT - deadline\, not measured work time. Xử lý lỗi c
+ ản thu bài\; chốt luồng sửa/audit reference có phiên bản\;
+  kiểm tra bảo vệ bài người\, quyền xem nhãn và khôi ph
+ ục session Dependencies: C-01\;AG-01
+STATUS:TENTATIVE
+TRANSP:TRANSPARENT
+END:VEVENT
+BEGIN:VEVENT
+UID:m49-AG-02-2026@local.plan
+DTSTAMP:20261126T170000Z
+DTSTART;VALUE=DATE:20261129
+DTEND;VALUE=DATE:20261130
+SUMMARY:AG-02 | Antigravity
+DESCRIPTION:DRAFT - deadline\, not measured work time. Hướng dẫn m
+ ột trang cho annotator: mở đúng block\, timer\, pause\, nộp job
+ \, sự cố\; checklist A5\; Codex kiểm tra khớp UI thực tế De
+ pendencies: C-01\;AG-01
+STATUS:TENTATIVE
+TRANSP:TRANSPARENT
+END:VEVENT
+BEGIN:VEVENT
+UID:m49-H-01-2026@local.plan
+DTSTAMP:20261126T170000Z
+DTSTART;VALUE=DATE:20261129
+DTEND;VALUE=DATE:20261130
+SUMMARY:H-01 | A5 + nhóm
+DESCRIPTION:DRAFT - deadline\, not measured work time. Chốt danh tính
+  A1–A5\, tài khoản/quyền\, guideline và taxonomy\; kiểm tra n
+ hãn nguồn trước thu bài\; ghi phạm vi audit Dependencies: C-01
+ \;C-02\;AG-02
+STATUS:TENTATIVE
+TRANSP:TRANSPARENT
+END:VEVENT
+BEGIN:VEVENT
+UID:m49-H-02-2026@local.plan
+DTSTAMP:20261126T170000Z
+DTSTART;VALUE=DATE:20261201
+DTEND;VALUE=DATE:20261202
+SUMMARY:H-02 | A1–A4
+DESCRIPTION:DRAFT - deadline\, not measured work time. Hoàn tất pilot
+ \, mỗi người đủ 3 manual + 3 assisted\; đủ 8 block timing\; 
+ lưu ca khó và sự cố thật Dependencies: H-01
+STATUS:TENTATIVE
+TRANSP:TRANSPARENT
+END:VEVENT
+BEGIN:VEVENT
+UID:m49-C-03-2026@local.plan
+DTSTAMP:20261126T170000Z
+DTSTART;VALUE=DATE:20261202
+DTEND;VALUE=DATE:20261203
+SUMMARY:C-03 | Codex
+DESCRIPTION:DRAFT - deadline\, not measured work time. Pilot export/eval
+ uate\; đủ 3 workflow cùng ảnh\, metadata\, audit và timing\; ph
+ ân tích tải\, sai taxonomy và ảnh trống Dependencies: H-02
+STATUS:TENTATIVE
+TRANSP:TRANSPARENT
+END:VEVENT
+BEGIN:VEVENT
+UID:m49-C-04-2026@local.plan
+DTSTAMP:20261126T170000Z
+DTSTART;VALUE=DATE:20261202
+DTEND;VALUE=DATE:20261203
+SUMMARY:C-04 | Codex + bạn
+DESCRIPTION:DRAFT - deadline\, not measured work time. Người phụ tr
+ ách duyệt pilot\, chốt confidence/NMS/model/guideline và khóa fi
+ nal\; nêu rõ thay đổi so với baseline Dependencies: C-03
+STATUS:TENTATIVE
+TRANSP:TRANSPARENT
+END:VEVENT
+BEGIN:VEVENT
+UID:m49-AG-03-2026@local.plan
+DTSTAMP:20261126T170000Z
+DTSTART;VALUE=DATE:20261203
+DTEND;VALUE=DATE:20261204
+SUMMARY:AG-03 | Antigravity
+DESCRIPTION:DRAFT - deadline\, not measured work time. Báo cáo kiểm 
+ tra 8 task final\, filename/frame/label/block order\; kiểm tra kỹ t
+ huật\, không sửa nhãn người Dependencies: C-04
+STATUS:TENTATIVE
+TRANSP:TRANSPARENT
+END:VEVENT
+BEGIN:VEVENT
+UID:m49-H-03-2026@local.plan
+DTSTAMP:20261126T170000Z
+DTSTART;VALUE=DATE:20261206
+DTEND;VALUE=DATE:20261207
+SUMMARY:H-03 | A1–A4 + A5
+DESCRIPTION:DRAFT - deadline\, not measured work time. Thu final: mỗi 
+ annotator 12 manual + 12 assisted\, đủ 8 block timing\; A5 audit the
+ o biên bản\; giữ export gốc Dependencies: AG-03
+STATUS:TENTATIVE
+TRANSP:TRANSPARENT
+END:VEVENT
+BEGIN:VEVENT
+UID:m49-AG-04-2026@local.plan
+DTSTAMP:20261126T170000Z
+DTSTART;VALUE=DATE:20261207
+DTEND;VALUE=DATE:20261208
+SUMMARY:AG-04 | Antigravity
+DESCRIPTION:DRAFT - deadline\, not measured work time. Sổ bằng chứ
+ ng: nguồn ảnh/nhãn\, checksum\, phiên bản\, snapshot\, log\, ex
+ port\; không chứa cookie/token\; chỉ ra file còn thiếu Dependen
+ cies: H-03
+STATUS:TENTATIVE
+TRANSP:TRANSPARENT
+END:VEVENT
+BEGIN:VEVENT
+UID:m49-C-05-2026@local.plan
+DTSTAMP:20261126T170000Z
+DTSTART;VALUE=DATE:20261207
+DTEND;VALUE=DATE:20261208
+SUMMARY:C-05 | Codex
+DESCRIPTION:DRAFT - deadline\, not measured work time. Benchmark final c
+ hạy được\; bảng quality/correction/time/cost\, CI và giới h
+ ạn\; không đổi ngưỡng theo kết quả final Dependencies: H-0
+ 3\;AG-04
+STATUS:TENTATIVE
+TRANSP:TRANSPARENT
+END:VEVENT
+BEGIN:VEVENT
+UID:m49-AG-05-2026@local.plan
+DTSTAMP:20261126T170000Z
+DTSTART;VALUE=DATE:20261209
+DTEND;VALUE=DATE:20261210
+SUMMARY:AG-05 | Antigravity
+DESCRIPTION:DRAFT - deadline\, not measured work time. Bản thảo ph
+ ần kết quả và biểu đồ từ run đã duyệt\; mọi số tr
+ uy ngược được JSON\; phần chưa có dữ liệu ghi chưa có 
+ Dependencies: C-05
+STATUS:TENTATIVE
+TRANSP:TRANSPARENT
+END:VEVENT
+BEGIN:VEVENT
+UID:m49-C-06-2026@local.plan
+DTSTAMP:20261126T170000Z
+DTSTART;VALUE=DATE:20261210
+DTEND;VALUE=DATE:20261211
+SUMMARY:C-06 | Codex
+DESCRIPTION:DRAFT - deadline\, not measured work time. Review khoa học
+  và kỹ thuật\; đối chiếu Word/PPT/source\; kiểm tra N/A\, t
+ ỷ lệ sửa\, AP tie\, phạm vi audit và kết luận Dependencies
+ : AG-05
+STATUS:TENTATIVE
+TRANSP:TRANSPARENT
+END:VEVENT
+BEGIN:VEVENT
+UID:m49-AG-06-2026@local.plan
+DTSTAMP:20261126T170000Z
+DTSTART;VALUE=DATE:20261210
+DTEND;VALUE=DATE:20261211
+SUMMARY:AG-06 | Antigravity
+DESCRIPTION:DRAFT - deadline\, not measured work time. Bản thảo slid
+ e và kịch bản demo 5–7 phút\, FAQ\; phân biệt rõ demo kỹ 
+ thuật và benchmark thật\; Codex nghiệm thu Dependencies: C-05
+STATUS:TENTATIVE
+TRANSP:TRANSPARENT
+END:VEVENT
+BEGIN:VEVENT
+UID:m49-C-07-2026@local.plan
+DTSTAMP:20261126T170000Z
+DTSTART:20261211T130000Z
+DTEND:20261211T133000Z
+SUMMARY:C-07 | Codex + bạn
+DESCRIPTION:DRAFT - deadline\, not measured work time. Gói bàn giao c
+ ó source\, môi trường\, báo cáo\, slide\, hướng dẫn\, kết
+  quả và bằng chứng\; chạy demo\, bạn duyệt Dependencies: C
+ -06\;AG-06
+STATUS:TENTATIVE
+TRANSP:TRANSPARENT
+END:VEVENT
+BEGIN:VEVENT
+UID:m49-BUF-01-2026@local.plan
+DTSTAMP:20261126T170000Z
+DTSTART:20261212T110000Z
+DTEND:20261212T113000Z
+SUMMARY:BUF-01 | Codex + nhóm
+DESCRIPTION:DRAFT - deadline\, not measured work time. Chỉ sửa lỗi
+  chặn nộp\, kiểm tra file và sao lưu\; không thêm feature ho
+ ặc mở thí nghiệm mới Dependencies: C-07
+STATUS:TENTATIVE
+TRANSP:TRANSPARENT
+END:VEVENT
+END:VCALENDAR

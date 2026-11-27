@@ -1,0 +1,420 @@
+"""Resumable CVAT orchestration; human submissions and audit remain explicit."""
+import argparse
+import csv
+import io
+import json
+import os
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+import zipfile
+from pathlib import Path
+
+from .data import CLASSES, digest, file_hash, import_coco, read_json, validate, write_json
+from .references import manifest_hash, archive_reference, current_audit
+
+
+def atomic_json(path, value):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    write_json(temporary, value)
+    temporary.replace(path)
+
+
+class CVAT:
+    def __init__(self, url, credentials=None):
+        self.url = url.rstrip("/")
+        self.headers = {"Accept": "application/vnd.cvat+json"}
+        if os.environ.get("CVAT_TOKEN"):
+            self.headers["Authorization"] = "Token " + os.environ["CVAT_TOKEN"]
+        elif credentials and Path(credentials).is_file():
+            auth = read_json(credentials)
+            if auth.get("origin", self.url) != self.url:
+                raise ValueError("Credential origin does not match CVAT URL")
+            self.headers.update(auth["headers"])
+
+    def request(self, method, path, data=None, files=None, raw=False):
+        url = path if path.startswith(self.url + "/") else self.url + path
+        if not url.startswith(self.url + "/"):
+            raise ValueError("Refusing to send CVAT credentials to another origin")
+        headers = dict(self.headers)
+        body = None
+        if files:
+            boundary = "m49-" + uuid.uuid4().hex
+            parts = []
+            for key, value in (data or {}).items():
+                parts.append((f'--{boundary}\r\nContent-Disposition: form-data; name="{key}"\r\n\r\n{value}\r\n').encode())
+            for index, path in enumerate(files):
+                path = Path(path)
+                parts.append((f'--{boundary}\r\nContent-Disposition: form-data; name="client_files[{index}]"; filename="{path.name}"\r\nContent-Type: application/octet-stream\r\n\r\n').encode() + path.read_bytes() + b"\r\n")
+            body = b"".join(parts) + f"--{boundary}--\r\n".encode()
+            headers["Content-Type"] = "multipart/form-data; boundary=" + boundary
+        elif data is not None:
+            body = json.dumps(data, allow_nan=False).encode()
+            headers["Content-Type"] = "application/json"
+        req = urllib.request.Request(url, data=body, headers=headers, method=method)
+        try:
+            with urllib.request.urlopen(req, timeout=120) as response:
+                content = response.read()
+        except urllib.error.HTTPError as error:
+            message = error.read().decode(errors="replace")[:1000]
+            raise RuntimeError(f"CVAT {method} {path}: HTTP {error.code}: {message}") from None
+        return content if raw else (json.loads(content) if content else {})
+
+    def list(self, path):
+        result = []
+        while path:
+            page = self.request("GET", path)
+            if isinstance(page, list):
+                return result + page
+            result.extend(page["results"])
+            path = page.get("next")
+        return result
+
+    def wait(self, request_id, timeout=600):
+        until = time.monotonic() + timeout
+        path = "/api/requests/" + urllib.parse.quote(request_id, safe="")
+        while time.monotonic() < until:
+            result = self.request("GET", path)
+            if result["status"] == "finished":
+                return result
+            if result["status"] in ("failed", "canceled"):
+                raise RuntimeError("CVAT background request failed: " + result.get("message", ""))
+            time.sleep(2)
+        raise TimeoutError("CVAT request still running; rerun to resume")
+
+
+def task_plan(reference, assignment, split):
+    validate(reference)
+    rows = assignment["assignments"]
+    expected = {im["id"]: im for im in reference["images"]}
+    if len(rows) != len(expected) or {r["image_id"] for r in rows} != set(expected):
+        raise ValueError("Assignments must contain each reference image exactly once")
+    for row in rows:
+        if row["manual"] == row["ai_assisted"] or row["file_name"] != expected[row["image_id"]]["file_name"]:
+            raise ValueError("Invalid assignment or repeated annotator on the same image")
+    signature = digest(dict(manifest=manifest_hash(reference), assignment=assignment))[:10]
+    plan = []
+    for workflow in ("manual", "ai_assisted"):
+        for annotator in sorted({r[workflow] for r in rows}):
+            chosen = [expected[r["image_id"]] for r in rows if r[workflow] == annotator]
+            plan.append(dict(key=f"{workflow}_{annotator}", name=f"M49-{split}-{signature}-{workflow}-{annotator}",
+                             workflow=workflow, annotator=annotator, images=chosen,
+                             block=f"{split}_{annotator}_{workflow}"))
+    return plan
+
+
+def cvat_shapes(prediction, frames, labels, images):
+    """Use CVAT's actual filenames/frame order, never the upload order."""
+    by_id = {im["id"]: im for im in images}
+    frame_ids = {f["name"]: i for i, f in enumerate(frames)}
+    if set(frame_ids) != {im["file_name"] for im in images}:
+        raise ValueError("CVAT filenames do not match planned images")
+    label_ids = {label["name"]: label["id"] for label in labels}
+    if set(label_ids) != set(CLASSES):
+        raise ValueError("CVAT taxonomy must match exactly four benchmark classes")
+    shapes = []
+    for annotation in prediction["annotations"]:
+        image = by_id.get(annotation["image_id"])
+        if image is None:
+            continue
+        x, y, w, h = annotation["bbox"]
+        shapes.append(dict(type="rectangle", frame=frame_ids[image["file_name"]],
+                           label_id=label_ids[CLASSES[annotation["category_id"] - 1]],
+                           points=[x, y, x + w, y + h], occluded=False,
+                           outside=False, z_order=0, rotation=0, source="auto", attributes=[]))
+    return shapes
+
+
+def synchronize(client, reference, prediction, plan, state_path, image_root):
+    from .access import members, enrollment_configured
+    enrollment = members()
+    if enrollment_configured():
+        for spec in plan:
+            if len([u for u in enrollment.values() if u["role"] == spec["annotator"]]) != 1:
+                raise ValueError("Missing or ambiguous account mapping for " + spec["annotator"])
+    state = read_json(state_path) if Path(state_path).exists() else dict(tasks={})
+    binding = experiment_binding(reference, prediction, plan, client.url)
+    state = migrate_state(state, reference, prediction, plan, client.url, state_path)
+    if state.get("binding", binding) != binding:
+        raise ValueError("Manifest/assignment/prelabel/server changed; preserve existing experiment")
+    state["binding"] = binding
+    existing = client.list("/api/tasks?page_size=100&search=" + urllib.parse.quote("M49-"))
+    for spec in plan:
+        spec = dict(spec, name=state["tasks"].get(spec["key"], {}).get("name", spec["name"]))
+        matches = [task for task in existing if task["name"] == spec["name"]]
+        if len(matches) > 1:
+            raise ValueError("Ambiguous task name: " + spec["name"])
+        saved = state["tasks"].setdefault(spec["key"], {})
+        matches_role = [user["id"] for user in enrollment.values() if user["role"] == spec["annotator"]]
+        if members() and not matches_role:
+            raise ValueError("Missing account mapping for " + spec["annotator"])
+        if len(matches_role) > 1:
+            raise ValueError("Ambiguous account mapping for " + spec["annotator"])
+        assignee = matches_role[0] if matches_role else None
+        if saved.get("id"):
+            task = client.request("GET", f"/api/tasks/{saved['id']}")
+            if task["name"] != spec["name"]:
+                raise ValueError("Saved CVAT task was renamed; inspect before resuming")
+        elif matches:
+            task = matches[0]
+        else:
+            payload = dict(name=spec["name"], labels=[dict(name=name, type="rectangle", attributes=[]) for name in CLASSES], segment_size=100)
+            if assignee is not None:
+                payload["assignee_id"] = assignee
+            task = client.request("POST", "/api/tasks", payload)
+            print("Created task", task["id"], spec["name"], flush=True)
+        saved["id"] = task["id"]
+        saved["name"] = spec["name"]
+        atomic_json(state_path, state)
+        task_id = task["id"]
+        if saved.get("upload_request") and not task.get("size"):
+            client.wait(saved["upload_request"])
+            task = client.request("GET", f"/api/tasks/{task_id}")
+        if not task.get("size"):
+            result = client.request("POST", f"/api/tasks/{task_id}/data/",
+                dict(image_quality=100, sorting_method="lexicographical", use_cache="false"),
+                files=[Path(image_root) / im["file_name"] for im in spec["images"]])
+            saved["upload_request"] = result["rq_id"]
+            atomic_json(state_path, state)
+            client.wait(result["rq_id"])
+        saved.pop("upload_request", None)
+        if assignee is not None:
+            if (task.get("assignee") or {}).get("id") != assignee:
+                client.request("PATCH", f"/api/tasks/{task_id}", dict(assignee_id=assignee))
+            for job in client.list(f"/api/jobs?task_id={task_id}&page_size=100"):
+                if (job.get("assignee") or {}).get("id") != assignee:
+                    client.request("PATCH", f"/api/jobs/{job['id']}", dict(assignee=assignee))
+        atomic_json(state_path, state)
+        meta = client.request("GET", f"/api/tasks/{task_id}/data/meta")
+        labels = client.list(f"/api/labels?task_id={task_id}&page_size=100")
+        desired = cvat_shapes(prediction, meta["frames"], labels, spec["images"])
+        current = client.request("GET", f"/api/tasks/{task_id}/annotations/")
+        if spec["workflow"] == "ai_assisted" and not saved.get("seeded"):
+            if current.get("shapes") or current.get("tracks") or current.get("tags"):
+                raise ValueError(f"Task {task_id} already contains annotations; refusing to overwrite. Inspect initial snapshot recovery manually.")
+            jobs = client.list(f"/api/jobs?task_id={task_id}&page_size=100")
+            if any(job.get("state") != "new" for job in jobs):
+                raise ValueError(f"Task {task_id} was already opened for work; refusing to seed")
+            client.request("PUT", f"/api/tasks/{task_id}/annotations/", dict(version=current.get("version", 0), shapes=desired, tags=[], tracks=[]))
+            saved["seeded"] = True
+            saved["initial_prelabel_sha256"] = digest(prediction)
+            saved["initial_shapes"] = len(desired)
+            atomic_json(state_path, state)
+            print("Seeded AI boxes", task_id, len(desired), flush=True)
+        saved.update(url=f"{client.url}/tasks/{task_id}", block=spec["block"], workflow=spec["workflow"], annotator=spec["annotator"])
+        atomic_json(state_path, state)
+    return state
+
+
+def experiment_binding(reference, prediction, plan, server):
+    assignment = [{k: s[k] for k in ("key", "workflow", "annotator", "images", "block")} for s in plan]
+    return dict(manifest_sha256=manifest_hash(reference), assignment_sha256=digest(assignment),
+                prelabel=digest(prediction), server=server)
+
+
+def migrate_state(state, reference, prediction, plan, server, state_path):
+    old = state.get("binding", {})
+    if "reference" not in old:
+        return state
+    if old != dict(reference=digest(reference), prelabel=digest(prediction), server=server):
+        raise ValueError("Legacy migration requires the original reference/prelabel/server")
+    archive_reference(Path(state_path).parent, reference)
+    backup = Path(str(state_path) + ".legacy.json")
+    if not backup.exists():
+        write_json(backup, state)
+    for spec in plan:
+        if spec["key"] in state["tasks"]:
+            parts = spec["name"].split("-", 3)
+            state["tasks"][spec["key"]]["name"] = "-".join(parts[:2] + [old["reference"][:10], parts[3]])
+    state["binding"] = experiment_binding(reference, prediction, plan, server)
+    atomic_json(state_path, state)
+    return state
+
+
+def collect(client, reference, plan, state, output):
+    """Only export completed jobs; no inference is substituted for human work."""
+    if state.get("binding") and state["binding"] != experiment_binding(reference, read_json(Path(output).parent / "ai_prelabel.json"), plan, client.url):
+        raise ValueError("Collection experiment binding changed")
+    waiting = []
+    for spec in plan:
+        task_id = state["tasks"][spec["key"]]["id"]
+        jobs = client.list(f"/api/jobs?task_id={task_id}&page_size=100")
+        if not jobs or any(job["state"] != "completed" for job in jobs):
+            waiting.append(dict(task_id=task_id, block=spec["block"], jobs=[dict(id=j["id"], state=j["state"]) for j in jobs]))
+    if waiting:
+        return dict(status="waiting_for_human_submissions", waiting=waiting)
+    output = Path(output)
+    collection_path = output / "collection.json"
+    if collection_path.is_file():
+        collection = read_json(collection_path)
+        if "manifest_sha256" not in collection:
+            archived = Path(output).parent / "references" / (collection["reference_sha256"] + ".json")
+            if not archived.exists() or digest(read_json(archived)) != collection["reference_sha256"]:
+                raise ValueError("Legacy collection requires its archived original reference")
+            if manifest_hash(read_json(archived)) != manifest_hash(reference):
+                raise ValueError("Collected submissions use a different manifest")
+        elif collection["manifest_sha256"] != manifest_hash(reference):
+            raise ValueError("Collected submissions use a different manifest")
+        for spec in plan:
+            task_id = state["tasks"][spec["key"]]["id"]
+            current = client.request("GET", f"/api/tasks/{task_id}/annotations/")
+            if digest(current) != collection["annotation_snapshots"][spec["key"]]:
+                raise ValueError(f"Task {task_id} changed after submission lock; preserve exports and inspect before recollecting")
+        for name, expected in collection["file_hashes"].items():
+            if file_hash(output / name) != expected:
+                raise ValueError("Collected submission artifact changed: " + name)
+        return dict(status="human_submissions_collected")
+    exports = {name: [] for name in ("manual", "ai_assisted")}
+    snapshots = {}
+    for spec in plan:
+        task_id = state["tasks"][spec["key"]]["id"]
+        snapshots[spec["key"]] = digest(client.request("GET", f"/api/tasks/{task_id}/annotations/"))
+        result = client.request("POST", f"/api/tasks/{task_id}/dataset/export?format=COCO%201.0&save_images=false")
+        ready = client.wait(result["rq_id"])
+        if not ready.get("result_url"):
+            raise RuntimeError("Completed export has no download URL")
+        content = client.request("GET", ready["result_url"], raw=True)
+        if digest(client.request("GET", f"/api/tasks/{task_id}/annotations/")) != snapshots[spec["key"]]:
+            raise ValueError(f"Task {task_id} was edited during export; retry once annotation is stopped")
+        with zipfile.ZipFile(io.BytesIO(content)) as archive:
+            candidates = [n for n in archive.namelist() if n.endswith(".json") and "/instances_" in n]
+            if len(candidates) != 1:
+                raise ValueError("Expected one COCO annotations file")
+            exported = json.loads(archive.read(candidates[0]))
+        expected_names = {im["file_name"] for im in spec["images"]}
+        if {im["file_name"] for im in exported["images"]} != expected_names:
+            raise ValueError("CVAT export changed filenames or lost images")
+        output.mkdir(parents=True, exist_ok=True)
+        (output / f"{spec['key']}.zip").write_bytes(content)
+        write_json(output / f"{spec['key']}.json", exported)
+        exports[spec["workflow"]].append(exported)
+    for workflow, records in exports.items():
+        write_json(Path(output) / f"{workflow}.json", import_coco(reference, records))
+    atomic_json(collection_path, dict(reference_sha256=digest(reference), manifest_sha256=manifest_hash(reference), annotation_snapshots=snapshots,
+                file_hashes={p.name: file_hash(p) for p in output.iterdir() if p.suffix in (".json", ".zip") and p.name != "collection.json"}))
+    return dict(status="human_submissions_collected")
+
+
+def measured_timings(path, plan):
+    from .pipeline import read_timings
+    expected = {(s["annotator"], s["workflow"], s["block"]) for s in plan}
+    observed = set()
+    with Path(path).open(encoding="utf-8-sig", newline="") as source:
+        for row in csv.DictReader(source):
+            key = (row["annotator"], row["workflow"], row["block"])
+            if key not in expected:
+                raise ValueError("Timing session does not match assignment: " + str(key))
+            if float(row["active_seconds"]) > 0:
+                observed.add(key)
+    if observed != expected:
+        raise ValueError("Missing measured timing for blocks: " + str(sorted(expected - observed)))
+    return read_timings(path)
+
+
+def infer_once(reference, settings, output, image_root, weights):
+    from .pipeline import infer
+    metadata_path = Path(str(output) + ".metadata.json")
+    if Path(output).exists() or metadata_path.exists():
+        if not (Path(output).exists() and metadata_path.exists()):
+            raise ValueError("Incomplete inference output; preserve and inspect before retrying")
+        prediction = validate(read_json(output), reference, require_scores=True)
+        metadata = read_json(metadata_path)
+        expected = dict(conf=settings["conf"], iou=settings["nms_iou"], imgsz=settings["imgsz"], device=settings["device"], seed=settings["seed"])
+        if metadata["manifest_sha256"] != digest(reference["images"]) or metadata["predictions_sha256"] != digest(prediction):
+            raise ValueError("Cached inference hash mismatch")
+        if any(metadata["config"].get(k) != v for k, v in expected.items()) or metadata["model_sha256"] != file_hash(weights):
+            raise ValueError("Inference settings/checkpoint changed; create a new experiment")
+        return prediction
+    infer(reference, image_root, str(weights), str(output), **settings)
+    return read_json(output)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--split", choices=["pilot", "final"], default="pilot")
+    parser.add_argument("--step", choices=["plan", "infer", "sync", "collect", "evaluate", "all"], default="all")
+    parser.add_argument("--url", default="http://localhost:8080")
+    parser.add_argument("--config", default="configs/automation.json")
+    parser.add_argument("--credentials", default="artifacts/automation/.cvat-session.json")
+    args = parser.parse_args()
+    config = read_json(args.config)
+    reference = validate(read_json(f"artifacts/data/{args.split}.reference.json"))
+    assignments_path = "artifacts/data/assignments.json" if args.split == "final" else "artifacts/data/pilot.assignments.json"
+    plan = task_plan(reference, read_json(assignments_path), args.split)
+    root = Path("artifacts/automation") / args.split
+    root.mkdir(parents=True, exist_ok=True)
+    archive_reference(root, reference)
+    write_json(root / "plan.json", plan)
+    status = dict(split=args.split, status="planned", task_count=len(plan))
+    if args.step == "plan":
+        print(json.dumps(status))
+        return
+    if args.split == "final":
+        lock = Path("artifacts/automation/final-lock.json")
+        if not lock.is_file() or read_json(lock).get("inference") != config["inference"] or not read_json(lock).get("pilot_reviewed_by"):
+            raise ValueError("Final requires final-lock.json with pilot_reviewed_by and matching inference settings")
+        if read_json(lock).get("checkpoint_sha256") != file_hash(config["weights"]):
+            raise ValueError("Checkpoint differs from the pilot-approved final lock")
+    weights = Path(config["weights"])
+    output = root / "ai_prelabel.json"
+    if args.step in ("infer", "all", "sync"):
+        if not weights.is_file():
+            from ultralytics import YOLO
+            weights.parent.mkdir(parents=True, exist_ok=True)
+            model = YOLO(weights.name)
+            downloaded = Path(weights.name)
+            if not downloaded.is_file():
+                raise ValueError("Checkpoint download not found")
+            downloaded.replace(weights)
+            del model
+        prediction = infer_once(reference, config["inference"], output, "artifacts/images", weights)
+        status.update(status="inference_ready", boxes=len(prediction["annotations"]))
+        if args.step == "infer" or not (root / "status.json").exists():
+            atomic_json(root / "status.json", status)
+    if args.step == "infer":
+        print(json.dumps(status))
+        return
+    client = CVAT(args.url, args.credentials)
+    user = client.request("GET", "/api/users/self")
+    status["cvat_user"] = user["username"]
+    state_path = root / "state.json"
+    if args.step in ("sync", "all"):
+        state = synchronize(client, reference, validate(read_json(output), reference, require_scores=True), plan, state_path, "artifacts/images")
+        status["status"] = "cvat_tasks_ready"
+    else:
+        state = read_json(state_path)
+        state = migrate_state(state, reference, read_json(output), plan, client.url, state_path)
+    with (root / "worklist.csv").open("w", encoding="utf-8-sig", newline="") as target:
+        writer = csv.DictWriter(target, fieldnames=["annotator", "workflow", "block", "url"])
+        writer.writeheader()
+        for spec in plan:
+            saved = state["tasks"][spec["key"]]
+            writer.writerow({k: saved[k] for k in writer.fieldnames})
+    if args.step in ("collect", "evaluate", "all"):
+        status.update(collect(client, reference, plan, state, root / "submissions"))
+    if args.step in ("evaluate", "all") and status["status"] == "human_submissions_collected":
+        audit = root / "reference_audit.json"
+        timings = root / "timings.csv"
+        audit_record = current_audit(root, reference)
+        if audit_record is None:
+            status.update(status="waiting_for_reference_audit", required=str(audit), reference_sha256=digest(reference))
+        elif not timings.is_file():
+            status.update(status="waiting_for_measured_timings", required=str(timings))
+        else:
+            from .pipeline import evaluate_run
+            evaluation_config = dict(read_json("configs/benchmark.json"), reference_audit_confirmed=True, automation_audit=audit_record)
+            predictions = {name: read_json(root / "submissions" / f"{name}.json") for name in ("manual", "ai_assisted")}
+            predictions["ai_prelabel"] = read_json(output)
+            run = evaluate_run(reference, predictions, "artifacts/runs", evaluation_config,
+                               measured_timings(timings, plan), read_json(str(output) + ".metadata.json"))
+            status.update(status="evaluated", run=str(run))
+    atomic_json(root / "status.json", status)
+    print(json.dumps(status, indent=2))
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,10 @@
+services:
+  portal:
+    build: .
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - ./artifacts:/app/artifacts:ro
+    environment:
+      ANNOTABENCH_RUNS: /app/artifacts/runs
+      ANNOTABENCH_IMAGES: /app/artifacts/images

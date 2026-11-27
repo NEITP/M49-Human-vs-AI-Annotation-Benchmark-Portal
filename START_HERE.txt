@@ -1,0 +1,21 @@
+M49 · AnnotaBench · Bộ bàn giao 27/11/2026
+
+1. M49_Technical_Proposal_and_MVP.docx — báo cáo thiết kế và trạng thái MVP, 12 trang.
+2. M49_Proposal_and_MVP.pptx — slide thuyết trình có ghi chú, 18 slide.
+3. M49_Inference_Colab_Kaggle.ipynb — notebook inference cloud.
+4. M49_References.md — nguồn tham khảo chính thức và thứ tự đọc.
+5. m49/ — mã nguồn, hướng dẫn và kiểm thử.
+
+Đọc m49/README.md để chạy. Máy CPU dùng Python 3.10+ hoặc Docker cho portal. Inference thực hiện trên Colab/Kaggle nếu có tài nguyên, notebook có lựa chọn CPU.
+
+Trong thư mục m49, tạo venv rồi chạy
+python -m pip install -e ".[test]"
+python tools/create_fixture.py
+uvicorn annotabench.api:app --host 127.0.0.1 --port 8000
+
+Mở http://127.0.0.1:8000 và chọn run synthetic_fixture để kiểm tra phần mềm.
+Chạy pytest -q để kiểm tra evaluator và API.
+
+17/17 kiểm thử CPU đã thành công trong môi trường bàn giao. Cú pháp Python, JavaScript và notebook đã kiểm tra. Bộ fixture là dữ liệu tổng hợp để kiểm thử. Benchmark thật chờ dataset, reference audit, lượt inference cloud và phiên gán nhãn người. Colab đã mở nhưng yêu cầu đăng nhập Google. CVAT round-trip UI và giao diện browser máy nhóm cần xác minh trong pilot.
+
+Thiết kế dùng giao diện buildless và run JSON thay cho React/Recharts/SQLite ở đề xuất ban đầu để giảm phụ thuộc. Bốn lớp và cỡ mẫu là lựa chọn thiết kế. Đối chiếu CSV gốc về yêu cầu BDD100K/KITTI trước khi khóa scope với giảng viên.

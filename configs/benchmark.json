@@ -1,0 +1,12 @@
+{
+  "data_kind": "real",
+  "reference_audit_confirmed": false,
+  "tie_seeds": [17, 23, 31],
+  "correction_match_iou": 0.5,
+  "geometry_pixels": 1.0,
+  "bootstrap_samples": 1000,
+  "human_hourly_rate": null,
+  "machine_hourly_rate": null,
+  "currency": "VND",
+  "protocol_version": "proposal-0.1"
+}

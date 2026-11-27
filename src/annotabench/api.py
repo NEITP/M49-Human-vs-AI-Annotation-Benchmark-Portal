@@ -1,0 +1,273 @@
+import os
+import re
+import csv
+import math
+import threading
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
+
+from .data import WORKFLOWS, digest, file_hash, read_json, write_json
+from .references import current_audit
+from . import access
+identity_for_request = access.identity
+check_csrf = access.valid_csrf
+
+app = FastAPI(title="AnnotaBench", version="0.1.0")
+ROOT = Path(os.environ.get("ANNOTABENCH_RUNS", "artifacts/runs")).resolve()
+IMAGES = Path(os.environ.get("ANNOTABENCH_IMAGES", "artifacts/images")).resolve()
+STATIC = Path(__file__).parent / "static"
+AUTOMATION = Path(os.environ.get("ANNOTABENCH_AUTOMATION", "artifacts/automation")).resolve()
+TIMING_LOCK = threading.Lock()
+
+
+@app.middleware("http")
+async def access_control(request, call_next):
+    path = request.url.path
+    public = {"/health", "/login.html", "/login.js", "/style.css", "/auth/login"}
+    if request.method not in ("GET", "HEAD", "OPTIONS"):
+        origin = request.headers.get("origin")
+        if origin and origin != str(request.base_url).rstrip("/"):
+            return JSONResponse({"detail": "Cross-origin write rejected"}, status_code=403)
+    if path not in public:
+        actor = identity_for_request(request)
+        if actor is None:
+            if path in ("/", "/workflow.html", "/timer.html", "/index.html"):
+                return RedirectResponse("/login.html", status_code=303)
+            return JSONResponse({"detail": "Sign in required"}, status_code=401)
+        participant = {"/auth/me", "/auth/logout", "/auth.js", "/workflow.html", "/workflow.js", "/timer.html", "/timer.js", "/timer-identity.js", "/automation/status", "/automation/timings"}
+        if path not in participant and actor["role"] != "A5":
+            return JSONResponse({"detail": "A5 access required"}, status_code=403)
+        if request.method not in ("GET", "HEAD", "OPTIONS") and not check_csrf(request, actor):
+            return JSONResponse({"detail": "CSRF validation failed"}, status_code=403)
+        request.state.actor = actor
+    response = await call_next(request)
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    return response
+
+
+@app.post("/auth/login")
+def sign_in(payload: dict, request: Request, response: Response):
+    username, password = payload.get("username"), payload.get("password")
+    if not isinstance(username, str) or not isinstance(password, str) or len(username)>150 or len(password)>256:
+        raise HTTPException(422, "Username and password required")
+    session, actor = access.login(username, password, request.client.host)
+    response.set_cookie(access.COOKIE, session, httponly=True, samesite="strict", secure=request.url.scheme == "https", max_age=4*3600)
+    return {key: actor[key] for key in ("username", "role", "csrf")}
+
+
+@app.get("/auth/me")
+def whoami(request: Request):
+    return dict({key: request.state.actor[key] for key in ("username", "role", "csrf")}, cvat_url=os.environ.get("ANNOTABENCH_CVAT_PUBLIC", "http://localhost:8080"))
+
+
+@app.post("/auth/logout")
+def sign_out(request: Request, response: Response):
+    import hashlib
+    access.SESSIONS.pop(hashlib.sha256(request.cookies.get(access.COOKIE, "").encode()).hexdigest(), None)
+    response.delete_cookie(access.COOKIE, httponly=True, samesite="strict", secure=request.url.scheme == "https")
+    return {"status": "signed_out"}
+
+
+def run_folder(run_id):
+    if not re.fullmatch(r"[a-f0-9]{64}", run_id):
+        raise HTTPException(404, "Unknown run")
+    path = ROOT / run_id
+    if not (path / "result.json").is_file():
+        raise HTTPException(404, "Unknown run")
+    return path
+
+
+@app.get("/health")
+def health(request: Request):
+    return {"status":"ok", "request_scheme": request.url.scheme,
+            "cvat_public_origin": os.environ.get("ANNOTABENCH_CVAT_PUBLIC", "http://localhost:8080").rstrip("/")}
+
+
+@app.get("/automation/status")
+def automation_status(request: Request):
+    result = {}
+    for split in ("pilot", "final"):
+        folder = AUTOMATION / split
+        status = read_json(folder / "status.json") if (folder / "status.json").is_file() else {"status": "not_started"}
+        state = read_json(folder / "state.json") if (folder / "state.json").is_file() else {"tasks": {}}
+        tasks = [{key: task.get(key) for key in ("id", "url", "block", "workflow", "annotator", "initial_shapes")}
+                 for task in state["tasks"].values()]
+        public = os.environ.get("ANNOTABENCH_CVAT_PUBLIC", "http://localhost:8080").rstrip("/")
+        for task in tasks:
+            task["url"] = f"{public}/tasks/{task['id']}"
+        result[split] = {"status": status, "tasks": tasks}
+        if request.state.actor["role"] != "A5":
+            own = [t for t in tasks if t["annotator"] == request.state.actor["role"]]
+            for task in own:
+                task.pop("initial_shapes", None)
+            result[split] = {"status": {"status": "assigned" if own else "not_started"}, "tasks": own}
+            continue
+        reference_path = AUTOMATION.parent / "data" / f"{split}.reference.json"
+        if reference_path.is_file():
+            key = digest(read_json(reference_path))
+            result[split]["reference_sha256"] = key
+            result[split]["audit_current"] = current_audit(folder, read_json(reference_path)) is not None
+    config_path = Path("configs/automation.json")
+    if config_path.is_file() and request.state.actor["role"] == "A5":
+        result["pilot"]["inference_config"] = read_json(config_path)["inference"]
+    return result
+
+
+@app.post("/automation/timings")
+def record_timing(row: dict, request: Request):
+    fields = ["session_id", "annotator", "workflow", "block", "active_seconds", "wall_seconds"]
+    try:
+        row = {key: row[key] for key in fields}
+        session_id = str(uuid.UUID(row["session_id"]))
+        active, wall = float(row["active_seconds"]), float(row["wall_seconds"])
+        if not math.isfinite(wall) or not 0 < active <= wall:
+            raise ValueError("Invalid duration")
+    except (KeyError, TypeError, ValueError):
+        raise HTTPException(422, "Valid session UUID and 0 < active_seconds <= wall_seconds are required") from None
+    if request.state.actor["role"] != "A5" and row["annotator"] != request.state.actor["role"]:
+        raise HTTPException(403, "Cannot submit timing for another annotator")
+    selected = None
+    for split in ("pilot", "final"):
+        state_path = AUTOMATION / split / "state.json"
+        if state_path.is_file():
+            tasks = read_json(state_path)["tasks"].values()
+            if any(all(task.get(key) == row[key] for key in ("annotator", "workflow", "block")) for task in tasks):
+                selected = AUTOMATION / split
+    if selected is None:
+        raise HTTPException(422, "Session must match a CVAT block from the workflow page")
+    with TIMING_LOCK:
+        sessions = selected / "timing_sessions"
+        sessions.mkdir(parents=True, exist_ok=True)
+        path = sessions / f"{session_id}.json"
+        if path.exists() and read_json(path) != row:
+            raise HTTPException(409, "Session ID already contains different timing; original preserved")
+        write_json(path.with_suffix(".tmp"), row)
+        path.with_suffix(".tmp").replace(path)
+        temporary = selected / "timings.csv.tmp"
+        with temporary.open("w", encoding="utf-8", newline="") as target:
+            writer = csv.DictWriter(target, fieldnames=fields)
+            writer.writeheader()
+            for session in sorted(sessions.glob("*.json")):
+                writer.writerow(read_json(session))
+        temporary.replace(selected / "timings.csv")
+    return {"status": "saved", "session_id": session_id}
+
+
+@app.get("/automation/reference/{split}")
+def reference_for_manager(split: str):
+    if split not in ("pilot", "final"):
+        raise HTTPException(404, "Unknown split")
+    reference = read_json(AUTOMATION.parent / "data" / f"{split}.reference.json")
+    return dict(reference=reference, reference_sha256=digest(reference))
+
+
+@app.get("/automation/reference/{split}/{image_id}/file")
+def reference_image(split: str, image_id: int):
+    reference = reference_for_manager(split)["reference"]
+    selected = next((im for im in reference["images"] if im["id"] == image_id), None)
+    if selected is None:
+        raise HTTPException(404, "Unknown image")
+    path = (IMAGES / selected["file_name"]).resolve()
+    if not path.is_relative_to(IMAGES) or not path.is_file():
+        raise HTTPException(404, "Image unavailable")
+    return FileResponse(path)
+
+
+@app.post("/automation/audit/{split}")
+def confirm_reference_audit(split: str, payload: dict, request: Request):
+    if split not in ("pilot", "final"):
+        raise HTTPException(404, "Unknown split")
+    folder = AUTOMATION / split
+    reference_path = AUTOMATION.parent / "data" / f"{split}.reference.json"
+    if not reference_path.is_file():
+        raise HTTPException(409, "Prepare the reference before recording its audit")
+    if payload.get("confirmed") is not True or not str(payload.get("reviewer", "")).strip() or not str(payload.get("notes", "")).strip():
+        raise HTTPException(422, "Explicit audit confirmation, reviewer and audit notes are required")
+    reference = read_json(reference_path)
+    if payload.get("reference_sha256") != digest(reference):
+        raise HTTPException(409, "Reference changed; refresh and audit the current version")
+    from .references import archive_reference
+    archive_reference(folder, reference)
+    version_audit = folder / "references" / (digest(reference) + ".audit.json")
+    if version_audit.exists():
+        raise HTTPException(409, "This reference version already has an immutable audit")
+    audit = dict(confirmed=True, reviewer=request.state.actor["username"], reviewer_id=request.state.actor["id"], notes=payload["notes"],
+                 reference_sha256=digest(reference), recorded_at=datetime.now(timezone.utc).isoformat())
+    from .automation import atomic_json
+    write_json(version_audit, audit)
+    atomic_json(folder / "reference_audit.json", audit)
+    return {"status": "audit_recorded"}
+
+
+@app.post("/automation/final-lock")
+def lock_final(payload: dict, request: Request):
+    status_path = AUTOMATION / "pilot/status.json"
+    if not status_path.is_file() or read_json(status_path)["status"] != "evaluated":
+        raise HTTPException(409, "Finish the pilot benchmark before locking final settings")
+    if payload.get("confirmed") is not True or not str(payload.get("reviewer", "")).strip():
+        raise HTTPException(422, "Confirm pilot review and provide the reviewer")
+    reference = read_json(AUTOMATION.parent / "data/pilot.reference.json")
+    pilot_run = read_json(status_path).get("run", "")
+    run_id = Path(pilot_run).name
+    result_path = ROOT / run_id / "result.json"
+    if not re.fullmatch(r"[a-f0-9]{64}", run_id) or not result_path.is_file():
+        raise HTTPException(409, "Evaluated pilot run unavailable; evaluate the current pilot first")
+    result = read_json(result_path)
+    if result.get("provenance", {}).get("reference") != digest(reference) or current_audit(AUTOMATION / "pilot", reference) is None:
+        raise HTTPException(409, "Pilot reference changed or lacks audit; evaluate its current version before locking final")
+    config = read_json("configs/automation.json")
+    lock = dict(inference=config["inference"], checkpoint_sha256=file_hash(config["weights"]),
+                pilot_reviewed_by=request.state.actor["username"], pilot_run=pilot_run,
+                pilot_reference_sha256=digest(reference),
+                locked_at=datetime.now(timezone.utc).isoformat())
+    from .automation import atomic_json
+    existing = AUTOMATION / "final-lock.json"
+    if existing.exists():
+        raise HTTPException(409, "Final is already locked; existing experiment preserved")
+    atomic_json(existing, lock)
+    return {"status": "final_locked", "inference": lock["inference"]}
+
+
+@app.get("/runs")
+def list_runs():
+    paths = sorted(ROOT.glob("*/result.json")) if ROOT.exists() else []
+    return [{"run_id":p.parent.name,"data_kind":read_json(p)["data_kind"]} for p in paths if re.fullmatch(r"[a-f0-9]{64}", p.parent.name)]
+
+
+@app.get("/runs/{run_id}/metrics")
+def metrics(run_id: str):
+    return read_json(run_folder(run_id) / "result.json")
+
+
+@app.get("/runs/{run_id}/images")
+def images(run_id: str):
+    return read_json(run_folder(run_id) / "reference.json")["images"]
+
+
+@app.get("/runs/{run_id}/images/{image_id}")
+def detail(run_id: str, image_id: int):
+    folder = run_folder(run_id)
+    sets = {name:read_json(folder / f"{name}.json") for name in ["reference"]+WORKFLOWS}
+    image = next((im for im in sets["reference"]["images"] if im["id"] == image_id),None)
+    if image is None:
+        raise HTTPException(404,"Unknown image")
+    return dict(image=image,annotations={name:[a for a in data["annotations"] if a["image_id"]==image_id] for name,data in sets.items()})
+
+
+@app.get("/runs/{run_id}/images/{image_id}/file")
+def image_file(run_id: str, image_id: int):
+    image = detail(run_id,image_id)["image"]
+    path = (IMAGES / image["file_name"]).resolve()
+    if not path.is_relative_to(IMAGES) or not path.is_file():
+        raise HTTPException(404,"Image file unavailable. Set ANNOTABENCH_IMAGES.")
+    return FileResponse(path)
+
+
+app.mount("/", StaticFiles(directory=STATIC,html=True),name="portal")

@@ -1,0 +1,10 @@
+{
+  "weights": "artifacts/models/yolo11n.pt",
+  "inference": {
+    "conf": 0.05,
+    "nms_iou": 0.7,
+    "imgsz": 640,
+    "device": "cpu",
+    "seed": 17
+  }
+}
