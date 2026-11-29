@@ -6,8 +6,8 @@ Cập nhật sau hai vòng review: xem `C02B_LEAD_FIXES.md`. Đã vá các nhóm
 
 ## Địa chỉ sử dụng
 
-- Portal: https://neit.tail7279a3.ts.net/login.html
-- CVAT: https://neit.tail7279a3.ts.net:8443/tasks
+- Portal: <portal-url>/login.html
+- CVAT: <cvat-url>/tasks
 
 Hai địa chỉ chỉ phục vụ trong mạng Tailscale riêng qua Serve. Không cấu hình Funnel, không mở port-forward trên router. Máy chủ ứng dụng và gateway lắng nghe loopback `127.0.0.1`.
 
@@ -19,11 +19,11 @@ Hai địa chỉ chỉ phục vụ trong mạng Tailscale riêng qua Serve. Khô
 | A2 | m49_a2 | Hai task pilot của A2; final theo assignment |
 | A3 | m49_a3 | Hai task pilot của A3; final theo assignment |
 | A4 | m49_a4 | Hai task pilot của A4; final theo assignment |
-| A5 | tien (tài khoản quản lý hiện có) | Quản lý nhóm, reference, audit, kết quả và khóa final |
+| A5 | <a5-admin-account> (tài khoản quản lý hiện có) | Quản lý nhóm, reference, audit, kết quả và khóa final |
 
 A1–A4 chỉ thuộc global group `worker`, không `is_staff`/`is_superuser`. Đã gán assignee trên task và job pilot. Automation tự gán tài khoản tương ứng khi tạo/sync task final. Tên người thật và việc phân A1–A4 cần người phụ trách chốt trước thu bài.
 
-Mật khẩu ban đầu do máy sinh, giữ trong `artifacts/automation/.team-credentials.json` (Git ignored; ACL chỉ tài khoản Windows hiện tại). Chỉ A5 đọc file và giao riêng từng mật khẩu qua kênh riêng của nhóm. Không gửi cả file cho annotator, không đưa vào zip bàn giao/chat công khai. Không reset mật khẩu tài khoản `tien`. Email `.invalid` là placeholder cục bộ; không dùng email-reset cho các tài khoản này.
+Mật khẩu ban đầu do máy sinh, giữ trong `artifacts/automation/.team-credentials.json` (Git ignored; ACL chỉ tài khoản Windows hiện tại). Chỉ A5 đọc file và giao riêng từng mật khẩu qua kênh riêng của nhóm. Không gửi cả file cho annotator, không đưa vào zip bàn giao/chat công khai. Không reset mật khẩu tài khoản `<a5-admin-account>`. Email `.invalid` là placeholder cục bộ; không dùng email-reset cho các tài khoản này.
 
 Đăng nhập portal và CVAT bằng cùng tài khoản nhưng hai phiên độc lập. Mật khẩu được CVAT kiểm tra ở backend; portal không lưu mật khẩu. Phiên portal là cookie HttpOnly, SameSite Strict, Secure khi HTTPS, hạn 4 giờ; session giữ trong bộ nhớ server và mất sau restart. Có CSRF token cho lệnh ghi và kiểm tra Origin. Đổi/xóa mapping `access.json` thu hồi phiên portal; không cấp vai trò theo dữ liệu từ client.
 
@@ -36,11 +36,11 @@ Mật khẩu ban đầu do máy sinh, giữ trong `artifacts/automation/.team-cr
 
 ## Kết nối bốn máy từ xa
 
-1. A5 mở Tailscale Admin → Users, mời bốn thành viên bằng quyền thành viên thường, hoặc dùng chia sẻ thiết bị NEIT cho các tài khoản đã có tailnet riêng. Không dùng chung tài khoản Google/Tailscale của A5.
+1. A5 mở Tailscale Admin → Users, mời bốn thành viên bằng quyền thành viên thường, hoặc dùng chia sẻ thiết bị <tailnet-host> cho các tài khoản đã có tailnet riêng. Không dùng chung tài khoản Google/Tailscale của A5.
 2. Mỗi người cài Tailscale trên máy riêng, đăng nhập tài khoản của chính mình, chấp nhận lời mời/chia sẻ và bật kết nối.
 3. Mở hai URL HTTPS ở trên, đăng nhập bằng `m49_aN` và mật khẩu được giao riêng. CVAT và portal có thể yêu cầu đăng nhập riêng từng trang.
 4. Kiểm tra trên máy ngoài: thấy đúng hai task pilot của mình; mở task A khác bị từ chối; `/reference.html`, `/automation/reference/pilot`, `/runs` và thao tác audit/final-lock không được phép.
-5. A5 đăng nhập `tien`, xác nhận xem reference được. Không chia sẻ phiên/tài khoản này cho annotator.
+5. A5 đăng nhập `<a5-admin-account>`, xác nhận xem reference được. Không chia sẻ phiên/tài khoản này cho annotator.
 
 Tài liệu Tailscale: https://tailscale.com/docs/how-to/quickstart và https://tailscale.com/docs/features/tailscale-serve . Chủ tailnet tự quản lý thành viên, thiết bị và access policy; mã ứng dụng không thay thế kiểm soát mạng. Hạn mức/gói phải kiểm tra trong tài khoản thực tế.
 

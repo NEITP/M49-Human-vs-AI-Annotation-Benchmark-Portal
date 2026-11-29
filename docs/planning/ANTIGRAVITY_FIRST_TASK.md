@@ -19,7 +19,7 @@ Viết báo cáo review vào đúng **`docs/planning/ANTIGRAVITY_REVIEW.md`**. �
 
 ## Quyền và giới hạn
 
-- Workspace: `C:/Users/dinhq/Documents/M49_Full_Delivery/m49`.
+- Workspace: `<workspace-root>`.
 - Chỉ được sửa/tạo `docs/planning/ANTIGRAVITY_REVIEW.md`.
 - Không sửa source/config/reference/submissions; không tác động CVAT hoặc các tiến trình đang chạy; không đánh dấu job complete; không tạo timing hay kết quả benchmark giả.
 - Không đọc, in hoặc sao chép `artifacts/automation/.cvat-session.json`, cookie/token, biến môi trường bí mật hoặc hồ sơ tài khoản.
