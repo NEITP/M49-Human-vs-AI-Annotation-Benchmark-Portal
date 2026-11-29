@@ -1,12 +1,108 @@
 const $ = id => document.getElementById(id);
-const labels = {manual:'Manual',ai_prelabel:'AI-prelabel',ai_assisted:'AI-assisted'};
-const names = ['car','truck','bus','pedestrian'];
 function save(filename, text, type='application/json') {const url=URL.createObjectURL(new Blob([text],{type}));const a=document.createElement('a');a.href=url;a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 let timer=null;
-function timerView(){if(!timer)return;for(const [id,key] of [['annotator','annotator'],['timing-workflow','workflow'],['block','block']]){$(id).value=timer[key];$(id).disabled=true;}const active=timer.active+(timer.running?Date.now()-timer.last:0);$('clock').textContent=`${(active/60000).toFixed(1)} phút hoạt động`;$('pause').textContent=timer.running?'Tạm dừng':'Tiếp tục';localStorage.setItem('annotabench-timer',JSON.stringify(timer));}
-$('start').onclick=()=>{timer={session_id:crypto.randomUUID(),annotator:$('annotator').value,workflow:$('timing-workflow').value,block:$('block').value,start:Date.now(),last:Date.now(),active:0,running:true};$('start').disabled=true;$('pause').disabled=false;$('finish').disabled=false;timerView();};
-$('pause').onclick=()=>{if(timer.running){timer.active+=Date.now()-timer.last;timer.running=false;}else{timer.last=Date.now();timer.running=true;}timerView();};
-$('finish').onclick=async()=>{if(!timer)return;const now=Date.now();if(!timer.finishedRecord){timer.active+=timer.running?now-timer.last:0;timer.running=false;timer.finishedRecord={session_id:timer.session_id,annotator:timer.annotator,workflow:timer.workflow,block:timer.block,active_seconds:timer.active/1000,wall_seconds:(now-timer.start)/1000};}timerView();$('pause').disabled=true;$('finish').disabled=true;const record=timer.finishedRecord;const clean=v=>'"'+String(v).replaceAll('"','""')+'"';const fields=['session_id','annotator','workflow','block','active_seconds','wall_seconds'];save(`timing-${timer.session_id}.csv`,fields.join(',')+'\n'+fields.map(k=>clean(record[k])).join(',')+'\n','text/csv');try{const response=await fetch('/automation/timings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(record)});if(!response.ok){const problem=await response.json();throw Error(problem.detail||response.status);}timer=null;localStorage.removeItem('annotabench-timer');for(const id of ['annotator','timing-workflow','block'])$(id).disabled=false;$('start').disabled=false;$('timer-status').textContent='Đã lưu session trên máy chủ, tự gộp CSV và tải bản sao. Có thể đóng tab này.';}catch(e){$('finish').disabled=false;$('timer-status').textContent='Đã tải CSV nhưng chưa lưu máy chủ: '+e.message+'. Phiên được giữ lại; bấm Hoàn tất để thử lại.';}};
-const stored=localStorage.getItem('annotabench-timer');if(stored){try{timer=JSON.parse(stored);if(timer.running){timer.active+=Math.max(0,timer.lastSaved-timer.last)||0;}timer.running=false;timer.last=Date.now();$('start').disabled=true;$('pause').disabled=false;$('finish').disabled=false;$('timer-status').textContent='Đã khôi phục session ở trạng thái tạm dừng. Kiểm tra khoảng thời gian từ lần lưu cuối.';}catch{localStorage.removeItem('annotabench-timer');}}
+let timerRole=null;
+const TAB_KEY='annotabench-timer-tab';
+const TIMER_KEY='annotabench-timer';
+const tabId=crypto.randomUUID();
+const LOCK_TTL_MS=10000;
+const SLEEP_GAP_MS=300000;
+let lastTick=Date.now();
+let ownsTimer=false;
+let identityAllowed=true;
+let timerLoaded=false;
+function lockRecord(){try{return JSON.parse(localStorage.getItem(TAB_KEY));}catch{return null;}}
+function timerControls(){
+  $('start').disabled=!ownsTimer||!identityAllowed||Boolean(timer);
+  $('pause').disabled=!ownsTimer||!identityAllowed||!timer||Boolean(timer.finishedRecord);
+  $('finish').disabled=!ownsTimer||!identityAllowed||!timer;
+}
+function claimTimer(){
+  const lock=lockRecord();
+  if(lock&&lock.tabId!==tabId&&Date.now()-lock.heartbeat<LOCK_TTL_MS){
+    ownsTimer=false;timerControls();
+    $('timer-status').textContent='Một tab timer khác đang giữ khóa. Đóng tab đó trước khi bắt đầu hoặc tiếp tục ở đây.';
+    return false;
+  }
+  if(timerLoaded&&!ownsTimer){
+    // Re-read the owner's latest snapshot before taking over an expired lock.
+    const latest=localStorage.getItem(TIMER_KEY);
+    timer=latest?JSON.parse(latest):null;
+    if(timer){
+      if(timer.running&&!timer.finishedRecord)timer.active+=Math.max(0,timer.lastSaved-timer.last)||0;
+      timer.running=false;timer.last=Date.now();lastTick=Date.now();
+      if(timerRole&&timerRole!=='A5'&&timer.annotator!==timerRole){identityAllowed=false;timerControls();return false;}
+    }
+  }
+  localStorage.setItem(TAB_KEY,JSON.stringify({tabId,heartbeat:Date.now()}));
+  ownsTimer=lockRecord()?.tabId===tabId;
+  timerControls();return ownsTimer;
+}
+function sleepCheck(now){
+  if(timer?.running&&!timer.finishedRecord&&now-lastTick>SLEEP_GAP_MS){
+    timer.active+=Math.max(0,lastTick-timer.last);timer.running=false;
+    timer.incident='Timer tự tạm dừng lúc '+new Date(lastTick).toLocaleString()+' vì phát hiện máy ngủ hoặc đồng hồ nhảy quá 5 phút. Khoảng gián đoạn không được tính; kiểm tra trước khi tiếp tục.';
+    $('timer-status').textContent=timer.incident;
+  }
+  lastTick=now;
+}
+function timerView(){
+  if(!timer||!ownsTimer)return;
+  for(const [id,key] of [['annotator','annotator'],['timing-workflow','workflow'],['block','block']]){$(id).value=timer[key];$(id).disabled=true;}
+  const active=timer.active+(timer.running&&!timer.finishedRecord?Date.now()-timer.last:0);
+  $('clock').textContent=`${(active/60000).toFixed(1)} phút hoạt động`;
+  $('pause').textContent=timer.running?'Tạm dừng':'Tiếp tục';
+  timer.lastSaved=Date.now();localStorage.setItem(TIMER_KEY,JSON.stringify(timer));timerControls();
+}
+$('start').onclick=()=>{
+  if(!identityAllowed||!claimTimer()||timer)return;
+  const now=Date.now();lastTick=now;
+  timer={session_id:crypto.randomUUID(),annotator:$('annotator').value,workflow:$('timing-workflow').value,block:$('block').value,start:now,last:now,active:0,running:true};timerView();
+};
+$('pause').onclick=()=>{
+  if(!timer||timer.finishedRecord||!identityAllowed||!claimTimer()||!timer||timer.finishedRecord)return;
+  const now=Date.now();const wasRunning=timer.running;sleepCheck(now);
+  if(wasRunning&&!timer.running){timerView();return;}
+  if(timer.running){timer.active+=now-timer.last;timer.running=false;}else{timer.last=now;timer.running=true;}
+  timerView();
+};
+$('finish').onclick=async()=>{
+  if(!timer||!identityAllowed||!claimTimer()||!timer)return;
+  const now=Date.now();sleepCheck(now);
+  if(!timer.finishedRecord){timer.active+=timer.running?now-timer.last:0;timer.running=false;timer.finishedRecord={session_id:timer.session_id,annotator:timer.annotator,workflow:timer.workflow,block:timer.block,active_seconds:timer.active/1000,wall_seconds:(now-timer.start)/1000};}
+  timerView();$('finish').disabled=true;
+  const record=timer.finishedRecord;const clean=v=>'"'+String(v).replaceAll('"','""')+'"';const fields=['session_id','annotator','workflow','block','active_seconds','wall_seconds'];
+  save(`timing-${timer.session_id}.csv`,fields.join(',')+'\n'+fields.map(k=>clean(record[k])).join(',')+'\n','text/csv');
+  try{
+    const response=await fetch('/automation/timings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(record)});
+    if(!response.ok){const problem=await response.json();throw Error(problem.detail||response.status);}
+    if(!ownsTimer||!claimTimer())return;
+    timer=null;localStorage.removeItem(TIMER_KEY);
+    for(const id of ['annotator','timing-workflow','block'])$(id).disabled=false;
+    if(timerRole&&timerRole!=='A5'){$('annotator').value=timerRole;$('annotator').disabled=true;}
+    timerControls();$('timer-status').textContent='Đã lưu session trên máy chủ, tự gộp CSV và tải bản sao. Có thể đóng tab này.';
+  }catch(e){timerControls();$('timer-status').textContent='Đã tải CSV nhưng chưa lưu máy chủ: '+e.message+'. Phiên đã kết thúc được giữ lại; bấm Hoàn tất để thử lại.';}
+};
+claimTimer();
+const stored=localStorage.getItem(TIMER_KEY);
+if(stored){try{
+  timer=JSON.parse(stored);
+  if(!timer.finishedRecord&&timer.running)timer.active+=Math.max(0,timer.lastSaved-timer.last)||0;
+  timer.running=false;timer.last=Date.now();
+  if(ownsTimer){
+    $('timer-status').textContent=timer.finishedRecord?'Phiên đã kết thúc nhưng chưa lưu máy chủ. Bấm Hoàn tất để thử gửi lại.':(timer.incident||'Đã khôi phục session ở trạng thái tạm dừng. Kiểm tra khoảng thời gian từ lần lưu cuối.');
+    const params=new URLSearchParams(location.search);
+    if((params.has('block')&&params.get('block')!==timer.block)||(params.has('workflow')&&params.get('workflow')!==timer.workflow))
+      $('timer-status').textContent+=' Cảnh báo: đang khôi phục block '+timer.block+' ('+timer.workflow+'), khác block trên URL '+(params.get('block')||timer.block)+' ('+(params.get('workflow')||timer.workflow)+'). Hãy kết thúc phiên cũ trước khi đổi block.';
+    timerView();
+  }
+}catch{if(ownsTimer)localStorage.removeItem(TIMER_KEY);}}
 if(!timer){const params=new URLSearchParams(location.search);for(const [key,id] of [['annotator','annotator'],['block','block']]){if(params.has(key))$(id).value=params.get(key);}if(['manual','ai_assisted'].includes(params.get('workflow')))$('timing-workflow').value=params.get('workflow');}
-setInterval(()=>{if(timer){timer.lastSaved=Date.now();timerView();}},1000);
+timerControls();
+timerLoaded=true;
+setInterval(()=>{if(!identityAllowed||!ownsTimer||!claimTimer())return;if(timer){sleepCheck(Date.now());timerView();}},1000);
+if(typeof window!=='undefined'&&window.addEventListener){
+  window.addEventListener('storage',event=>{if(event.key===TAB_KEY&&lockRecord()?.tabId!==tabId){ownsTimer=false;timerControls();$('timer-status').textContent='Khóa timer đã chuyển sang tab khác. Tab này đã dừng ghi; dùng tab đang giữ khóa.';}});
+  const release=()=>{if(lockRecord()?.tabId===tabId)localStorage.removeItem(TAB_KEY);ownsTimer=false;timerControls();};
+  window.addEventListener('pagehide',release);window.addEventListener('beforeunload',release);
+}

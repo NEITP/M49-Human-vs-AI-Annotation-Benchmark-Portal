@@ -9,7 +9,7 @@ function confirmation(section, endpoint, audit, referenceHash) {
   form.append(element('h3',audit?'Xác nhận audit tham chiếu':'Duyệt pilot và khóa cấu hình final'));
   form.append(element('p',audit?'Người phụ trách chỉ xác nhận sau khi đã thực sự kiểm tra nhãn nguồn trên ảnh. Ghi phạm vi audit, số ảnh đã xem và các quyết định sửa nhãn.':'Xem kết quả pilot, kiểm tra cấu hình dưới đây rồi xác nhận sử dụng cho final. Thay đổi cấu hình trong configs/automation.json trước khi khóa nếu cần.'));
   const reviewer=element('input');reviewer.required=true;reviewer.placeholder='Tên người phụ trách';reviewer.maxLength=100;form.append(reviewer);
-  const notes=element('textarea');if(audit){notes.required=true;notes.placeholder='Phạm vi và ghi chú audit';notes.rows=4;notes.style.width='100%';notes.style.marginTop='16px';form.append(notes);}
+  const notes=element('textarea');notes.required=audit;notes.placeholder=audit?'Phạm vi và ghi chú audit':'Ghi chú duyệt pilot, quyết định model/ngưỡng/guideline (tùy chọn)';notes.rows=4;notes.style.width='100%';notes.style.marginTop='16px';form.append(notes);
   const checkbox=element('input');checkbox.type='checkbox';checkbox.required=true;
   const label=element('label');label.append(checkbox,document.createTextNode(audit?'Tôi đã thực hiện audit được mô tả ở trên.':'Tôi đã xem pilot và đồng ý khóa cấu hình final.'));form.append(label);
   const submit=element('button',audit?'Ghi nhận audit':'Khóa final');submit.type='submit';form.append(submit);const status=element('p');status.role='status';form.append(status);
@@ -24,9 +24,14 @@ async function load() {
     const root=document.getElementById('content');root.replaceChildren();
     for(const [split,group] of Object.entries(data)) {
       const section=element('section');section.append(element('h2',split==='pilot'?'Pilot · 12 ảnh':'Final · 48 ảnh'),element('p',states[group.status.status]||group.status.status));
+      if(group.watcher&&group.watcher.health!=='ok'&&group.status.status!=='evaluated') {
+        const warning=element('p',`Cảnh báo watcher: ${group.watcher.health}${group.watcher.last_check?' · Lần kiểm tra cuối: '+group.watcher.last_check:''}`);warning.role='alert';section.append(warning);
+      }
+      if(group.tasks.some(task=>task.step))section.append(element('p','Làm đúng thứ tự Bước 1 trước, hoàn thành rồi mới mở Bước 2.'));
+      if(group.status.status==='waiting_for_measured_timings'&&group.status.missing_blocks?.length)section.append(element('p','Các block còn thiếu timing: '+group.status.missing_blocks.join(', ')));
       if(!group.tasks.length)section.append(element('p',split==='final'?'Final được mở sau khi đánh giá pilot và khóa cấu hình.':'Task đang được chuẩn bị.'));
       for(const task of group.tasks) {
-        const row=element('article');row.style.marginBottom='12px';row.append(element('p',`${task.annotator} · ${names[task.workflow]} · Block: ${task.block}`));
+        const row=element('article');row.style.marginBottom='12px';row.append(element('p',`${task.step?'Bước '+task.step+' · ':''}${task.annotator} · ${names[task.workflow]} · Block: ${task.block}`));
         const timer=element('a','Mở timer');timer.href='/timer.html?'+new URLSearchParams({annotator:task.annotator,workflow:task.workflow,block:task.block})+'#timer';timer.target='_blank';timer.rel='noopener';
         const link=element('a','Mở CVAT');link.href=task.url;link.target='_blank';link.rel='noopener';link.style.marginLeft='24px';row.append(timer,link);section.append(row);
       }

@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from .data import WORKFLOWS, digest, file_hash, read_json, write_json
-from .references import current_audit
+from .references import current_audit, manifest_hash
 from . import access
 identity_for_request = access.identity
 check_csrf = access.valid_csrf
@@ -23,6 +23,15 @@ IMAGES = Path(os.environ.get("ANNOTABENCH_IMAGES", "artifacts/images")).resolve(
 STATIC = Path(__file__).parent / "static"
 AUTOMATION = Path(os.environ.get("ANNOTABENCH_AUTOMATION", "artifacts/automation")).resolve()
 TIMING_LOCK = threading.Lock()
+
+
+def workspace_root():
+    configured = os.environ.get("ANNOTABENCH_WORKSPACE")
+    if configured:
+        return Path(configured).resolve()
+    if AUTOMATION.parent.name == "artifacts":
+        return AUTOMATION.parent.parent.resolve()
+    return Path(__file__).resolve().parents[2]
 
 
 @app.middleware("http")
@@ -99,22 +108,47 @@ def automation_status(request: Request):
         state = read_json(folder / "state.json") if (folder / "state.json").is_file() else {"tasks": {}}
         tasks = [{key: task.get(key) for key in ("id", "url", "block", "workflow", "annotator", "initial_shapes")}
                  for task in state["tasks"].values()]
+        assignment_path = AUTOMATION.parent / "data" / ("assignments.json" if split == "final" else "pilot.assignments.json")
+        block_order = read_json(assignment_path).get("block_order", {}) if assignment_path.is_file() else {}
         public = os.environ.get("ANNOTABENCH_CVAT_PUBLIC", "http://localhost:8080").rstrip("/")
         for task in tasks:
             task["url"] = f"{public}/tasks/{task['id']}"
+            order = block_order.get(task.get("annotator"))
+            if isinstance(order, list) and task.get("workflow") in order:
+                task["step"] = order.index(task["workflow"]) + 1
+        tasks.sort(key=lambda t: (t.get("annotator", ""), t.get("step", 99), t.get("workflow", "")))
         result[split] = {"status": status, "tasks": tasks}
         if request.state.actor["role"] != "A5":
             own = [t for t in tasks if t["annotator"] == request.state.actor["role"]]
+            own.sort(key=lambda t: (t.get("step", 99), t.get("workflow", "")))
             for task in own:
                 task.pop("initial_shapes", None)
             result[split] = {"status": {"status": "assigned" if own else "not_started"}, "tasks": own}
             continue
+        watcher_path = folder / "watcher.json"
+        if not watcher_path.is_file():
+            watcher = {"health": "not_running"}
+        else:
+            record = read_json(watcher_path)
+            last_check = record.get("last_check")
+            if record.get("stopped") is True:
+                watcher = dict(health="stopped", stopped_at=record.get("stopped_at"), last_check=last_check)
+            elif record.get("returncode") not in (None, 0):
+                watcher = dict(health="error", returncode=record["returncode"], last_check=last_check)
+            else:
+                try:
+                    checked = datetime.fromisoformat(last_check.replace("Z", "+00:00"))
+                    fresh = checked.tzinfo is not None and (datetime.now(timezone.utc) - checked).total_seconds() <= 120
+                except (AttributeError, TypeError, ValueError):
+                    fresh = False
+                watcher = dict(health="ok" if fresh else "stale", last_check=last_check, waiting=record.get("waiting"))
+        result[split]["watcher"] = watcher
         reference_path = AUTOMATION.parent / "data" / f"{split}.reference.json"
         if reference_path.is_file():
             key = digest(read_json(reference_path))
             result[split]["reference_sha256"] = key
             result[split]["audit_current"] = current_audit(folder, read_json(reference_path)) is not None
-    config_path = Path("configs/automation.json")
+    config_path = workspace_root() / "configs/automation.json"
     if config_path.is_file() and request.state.actor["role"] == "A5":
         result["pilot"]["inference_config"] = read_json(config_path)["inference"]
     return result
@@ -143,6 +177,9 @@ def record_timing(row: dict, request: Request):
     if selected is None:
         raise HTTPException(422, "Session must match a CVAT block from the workflow page")
     with TIMING_LOCK:
+        status_path = selected / "status.json"
+        if status_path.is_file() and read_json(status_path).get("status") == "evaluated":
+            raise HTTPException(409, "Timing is locked after split evaluation; existing timings preserved")
         sessions = selected / "timing_sessions"
         sessions.mkdir(parents=True, exist_ok=True)
         path = sessions / f"{session_id}.json"
@@ -164,7 +201,10 @@ def record_timing(row: dict, request: Request):
 def reference_for_manager(split: str):
     if split not in ("pilot", "final"):
         raise HTTPException(404, "Unknown split")
-    reference = read_json(AUTOMATION.parent / "data" / f"{split}.reference.json")
+    path = AUTOMATION.parent / "data" / f"{split}.reference.json"
+    if not path.is_file():
+        raise HTTPException(404, "Reference file not prepared")
+    reference = read_json(path)
     return dict(reference=reference, reference_sha256=digest(reference))
 
 
@@ -213,7 +253,10 @@ def lock_final(payload: dict, request: Request):
         raise HTTPException(409, "Finish the pilot benchmark before locking final settings")
     if payload.get("confirmed") is not True or not str(payload.get("reviewer", "")).strip():
         raise HTTPException(422, "Confirm pilot review and provide the reviewer")
-    reference = read_json(AUTOMATION.parent / "data/pilot.reference.json")
+    reference_path = AUTOMATION.parent / "data/pilot.reference.json"
+    if not reference_path.is_file():
+        raise HTTPException(409, "Prepare the pilot reference before locking final settings")
+    reference = read_json(reference_path)
     pilot_run = read_json(status_path).get("run", "")
     run_id = Path(pilot_run).name
     result_path = ROOT / run_id / "result.json"
@@ -222,15 +265,36 @@ def lock_final(payload: dict, request: Request):
     result = read_json(result_path)
     if result.get("provenance", {}).get("reference") != digest(reference) or current_audit(AUTOMATION / "pilot", reference) is None:
         raise HTTPException(409, "Pilot reference changed or lacks audit; evaluate its current version before locking final")
-    config = read_json("configs/automation.json")
-    lock = dict(inference=config["inference"], checkpoint_sha256=file_hash(config["weights"]),
-                pilot_reviewed_by=request.state.actor["username"], pilot_run=pilot_run,
-                pilot_reference_sha256=digest(reference),
-                locked_at=datetime.now(timezone.utc).isoformat())
-    from .automation import atomic_json
     existing = AUTOMATION / "final-lock.json"
     if existing.exists():
         raise HTTPException(409, "Final is already locked; existing experiment preserved")
+    base = workspace_root()
+    config_path = base / "configs/automation.json"
+    if not config_path.is_file():
+        raise HTTPException(422, "Automation configuration file not found")
+    config = read_json(config_path)
+    weights_value = config.get("weights")
+    if not isinstance(weights_value, str) or not weights_value.strip():
+        raise HTTPException(422, "Configured model weights file not found")
+    weights_path = Path(weights_value)
+    if not weights_path.is_absolute():
+        weights_path = base / weights_path
+    if not weights_path.is_file():
+        raise HTTPException(422, "Configured model weights file not found")
+    benchmark_path = base / "configs/benchmark.json"
+    final_reference_path = AUTOMATION.parent / "data/final.reference.json"
+    assignments_path = AUTOMATION.parent / "data/assignments.json"
+    guide_path = base / "docs/annotation-guide.md"
+    lock = dict(inference=config["inference"], weights=str(weights_value), checkpoint_sha256=file_hash(weights_path),
+                pilot_reviewed_by=request.state.actor["username"], pilot_reviewed_by_id=request.state.actor["id"],
+                notes=str(payload.get("notes", "")).strip(), pilot_run=pilot_run,
+                pilot_reference_sha256=digest(reference),
+                benchmark_config_sha256=digest(read_json(benchmark_path)) if benchmark_path.is_file() else None,
+                final_manifest_sha256=manifest_hash(read_json(final_reference_path)) if final_reference_path.is_file() else None,
+                final_assignments_sha256=digest(read_json(assignments_path)) if assignments_path.is_file() else None,
+                annotation_guide_sha256=file_hash(guide_path) if guide_path.is_file() else None,
+                locked_at=datetime.now(timezone.utc).isoformat())
+    from .automation import atomic_json
     atomic_json(existing, lock)
     return {"status": "final_locked", "inference": lock["inference"]}
 

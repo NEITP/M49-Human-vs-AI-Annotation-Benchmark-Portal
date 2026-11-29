@@ -1,6 +1,7 @@
 """Resumable CVAT orchestration; human submissions and audit remain explicit."""
 import argparse
 import csv
+from datetime import datetime, timezone
 import io
 import json
 import os
@@ -245,6 +246,19 @@ def collect(client, reference, plan, state, output):
         jobs = client.list(f"/api/jobs?task_id={task_id}&page_size=100")
         if not jobs or any(job["state"] != "completed" for job in jobs):
             waiting.append(dict(task_id=task_id, block=spec["block"], jobs=[dict(id=j["id"], state=j["state"]) for j in jobs]))
+        elif not (Path(output) / "collection.json").is_file():
+            current = client.request("GET", f"/api/tasks/{task_id}/annotations/")
+            snap_hash = digest(current)
+            snap_dir = Path(output) / "task_snapshots"
+            snapshot_path = snap_dir / f"{spec['key']}.snapshot.json"
+            if snapshot_path.is_file():
+                if read_json(snapshot_path)["annotation_sha256"] != snap_hash:
+                    raise ValueError(f"Completed task {task_id} changed after early snapshot; inspect preserved snapshot before proceeding")
+            else:
+                atomic_json(snap_dir / f"{spec['key']}.annotations.json", current)
+                atomic_json(snapshot_path, dict(task_id=task_id, key=spec["key"], block=spec["block"],
+                            workflow=spec["workflow"], annotator=spec["annotator"],
+                            annotation_sha256=snap_hash, recorded_at=datetime.now(timezone.utc).isoformat()))
     if waiting:
         return dict(status="waiting_for_human_submissions", waiting=waiting)
     output = Path(output)
@@ -299,6 +313,29 @@ def collect(client, reference, plan, state, output):
     return dict(status="human_submissions_collected")
 
 
+def missing_timing_blocks(path, plan):
+    """Validate every collected row before treating incomplete timing as waiting."""
+    expected = {(s["annotator"], s["workflow"], s["block"]) for s in plan}
+    observed = set()
+    seen = set()
+    if not Path(path).is_file():
+        return sorted(key[2] for key in expected)
+    with Path(path).open(encoding="utf-8-sig", newline="") as source:
+        for row in csv.DictReader(source):
+            key = (row["annotator"], row["workflow"], row["block"])
+            if key not in expected:
+                raise ValueError("Timing session does not match assignment: " + str(key))
+            if row["session_id"] in seen:
+                raise ValueError("Duplicate session or invalid human workflow")
+            seen.add(row["session_id"])
+            active, wall = float(row["active_seconds"]), float(row["wall_seconds"])
+            if not 0 <= active <= wall < float("inf"):
+                raise ValueError("Timing requires 0 <= active_seconds <= wall_seconds")
+            if active > 0:
+                observed.add(key)
+    return sorted(key[2] for key in expected - observed)
+
+
 def measured_timings(path, plan):
     from .pipeline import read_timings
     expected = {(s["annotator"], s["workflow"], s["block"]) for s in plan}
@@ -333,6 +370,33 @@ def infer_once(reference, settings, output, image_root, weights):
     return read_json(output)
 
 
+def verify_final_lock(lock_path, config, reference, assignments_path,
+                      benchmark_config_path="configs/benchmark.json", guide_path="docs/annotation-guide.md"):
+    """Verify frozen experiment inputs, independently of audited label revisions."""
+    if not Path(lock_path).is_file():
+        raise ValueError("Final requires final-lock.json")
+    lock = read_json(lock_path)
+    if not str(lock.get("pilot_reviewed_by") or "").strip():
+        raise ValueError("Final lock requires pilot_reviewed_by")
+    if lock.get("inference") != config["inference"]:
+        raise ValueError("Final lock inference settings differ from the pilot approval")
+    weights = config.get("weights")
+    if not weights or not Path(weights).is_file():
+        raise ValueError("Configured model weights file not found")
+    if lock.get("checkpoint_sha256") != file_hash(weights):
+        raise ValueError("Checkpoint differs from the pilot-approved final lock")
+    for key, path, hasher in (
+        ("benchmark_config_sha256", benchmark_config_path, lambda p: digest(read_json(p))),
+        ("final_assignments_sha256", assignments_path, lambda p: digest(read_json(p))),
+        ("annotation_guide_sha256", guide_path, file_hash),
+    ):
+        if lock.get(key) is not None:
+            if not Path(path).is_file() or hasher(path) != lock[key]:
+                raise ValueError(f"Final lock {key} mismatch or file missing")
+    if lock.get("final_manifest_sha256") is not None and manifest_hash(reference) != lock["final_manifest_sha256"]:
+        raise ValueError("Final lock image manifest mismatch")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--split", choices=["pilot", "final"], default="pilot")
@@ -348,17 +412,13 @@ def main():
     root = Path("artifacts/automation") / args.split
     root.mkdir(parents=True, exist_ok=True)
     archive_reference(root, reference)
-    write_json(root / "plan.json", plan)
+    atomic_json(root / "plan.json", plan)
     status = dict(split=args.split, status="planned", task_count=len(plan))
     if args.step == "plan":
         print(json.dumps(status))
         return
     if args.split == "final":
-        lock = Path("artifacts/automation/final-lock.json")
-        if not lock.is_file() or read_json(lock).get("inference") != config["inference"] or not read_json(lock).get("pilot_reviewed_by"):
-            raise ValueError("Final requires final-lock.json with pilot_reviewed_by and matching inference settings")
-        if read_json(lock).get("checkpoint_sha256") != file_hash(config["weights"]):
-            raise ValueError("Checkpoint differs from the pilot-approved final lock")
+        verify_final_lock("artifacts/automation/final-lock.json", config, reference, assignments_path)
     weights = Path(config["weights"])
     output = root / "ai_prelabel.json"
     if args.step in ("infer", "all", "sync"):
@@ -388,12 +448,14 @@ def main():
     else:
         state = read_json(state_path)
         state = migrate_state(state, reference, read_json(output), plan, client.url, state_path)
-    with (root / "worklist.csv").open("w", encoding="utf-8-sig", newline="") as target:
+    temporary_worklist = root / "worklist.csv.tmp"
+    with temporary_worklist.open("w", encoding="utf-8-sig", newline="") as target:
         writer = csv.DictWriter(target, fieldnames=["annotator", "workflow", "block", "url"])
         writer.writeheader()
         for spec in plan:
             saved = state["tasks"][spec["key"]]
             writer.writerow({k: saved[k] for k in writer.fieldnames})
+    temporary_worklist.replace(root / "worklist.csv")
     if args.step in ("collect", "evaluate", "all"):
         status.update(collect(client, reference, plan, state, root / "submissions"))
     if args.step in ("evaluate", "all") and status["status"] == "human_submissions_collected":
@@ -402,15 +464,17 @@ def main():
         audit_record = current_audit(root, reference)
         if audit_record is None:
             status.update(status="waiting_for_reference_audit", required=str(audit), reference_sha256=digest(reference))
-        elif not timings.is_file():
-            status.update(status="waiting_for_measured_timings", required=str(timings))
+        elif missing := missing_timing_blocks(timings, plan):
+            status.update(status="waiting_for_measured_timings", required=str(timings),
+                          missing_blocks=missing)
         else:
-            from .pipeline import evaluate_run
+            from .pipeline import evaluate_run, timing_breakdown
             evaluation_config = dict(read_json("configs/benchmark.json"), reference_audit_confirmed=True, automation_audit=audit_record)
             predictions = {name: read_json(root / "submissions" / f"{name}.json") for name in ("manual", "ai_assisted")}
             predictions["ai_prelabel"] = read_json(output)
             run = evaluate_run(reference, predictions, "artifacts/runs", evaluation_config,
-                               measured_timings(timings, plan), read_json(str(output) + ".metadata.json"))
+                               measured_timings(timings, plan), read_json(str(output) + ".metadata.json"),
+                               timing_details=timing_breakdown(timings))
             status.update(status="evaluated", run=str(run))
     atomic_json(root / "status.json", status)
     print(json.dumps(status, indent=2))

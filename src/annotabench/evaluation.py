@@ -66,6 +66,26 @@ def correction(before, after, match_threshold=0.5, geometry_pixels=1.0):
     for image in before["images"]:
         left = [a for a in before["annotations"] if a["image_id"] == image["id"]]
         right = [a for a in after["annotations"] if a["image_id"] == image["id"]]
+        if left and right:
+            overlaps = np.array([[iou(a["bbox"], b["bbox"]) for b in right] for a in left])
+            unchanged = np.zeros(overlaps.shape, dtype=bool)
+            for l, a in enumerate(left):
+                x, y, w, h = a["bbox"]
+                for r, b in enumerate(right):
+                    xx, yy, ww, hh = b["bbox"]
+                    edge_delta = max(abs(x-xx), abs(y-yy), abs(x+w-xx-ww), abs(y+h-yy-hh))
+                    unchanged[l, r] = (a["category_id"] == b["category_id"]
+                                       and edge_delta <= geometry_pixels
+                                       and overlaps[l, r] >= match_threshold)
+            # Lock the maximum number of unchanged pairs, then maximize their IoU.
+            bonus = min(len(left), len(right)) + 1
+            scores = np.where(unchanged, bonus + overlaps, 0)
+            rows, columns = linear_sum_assignment(scores, maximize=True)
+            locked = [(l, r) for l, r in zip(rows, columns) if unchanged[l, r]]
+            locked_left = {l for l, _ in locked}
+            locked_right = {r for _, r in locked}
+            left = [a for l, a in enumerate(left) if l not in locked_left]
+            right = [a for r, a in enumerate(right) if r not in locked_right]
         pairs = match(left, right, match_threshold, same_class=False)
         deleted += len(left) - len(pairs)
         added += len(right) - len(pairs)

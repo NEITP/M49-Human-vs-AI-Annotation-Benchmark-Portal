@@ -66,6 +66,63 @@ def test_validation(reference,change):
     with pytest.raises(ValueError):validate(data,reference)
 
 
+@pytest.mark.parametrize("with_reference", [False, True])
+@pytest.mark.parametrize("annotation_id", [0, -1, False, True, 1.5, 1.0, "1", None])
+def test_validation_rejects_invalid_annotation_ids(reference, with_reference, annotation_id):
+    data = deepcopy(reference)
+    data["annotations"][0]["id"] = annotation_id
+    with pytest.raises(ValueError, match="Annotation ID must be a positive integer"):
+        validate(data, reference if with_reference else None)
+
+
+@pytest.mark.parametrize("with_reference", [False, True])
+def test_validation_rejects_missing_annotation_id(reference, with_reference):
+    data = deepcopy(reference)
+    del data["annotations"][0]["id"]
+    with pytest.raises(ValueError, match="Annotation ID must be a positive integer"):
+        validate(data, reference if with_reference else None)
+
+
+@pytest.mark.parametrize("with_reference", [False, True])
+def test_validation_accepts_positive_annotation_ids(reference, with_reference):
+    data = deepcopy(reference)
+    data["annotations"].append(dict(data["annotations"][0], id=2, bbox=[50,50,10,10]))
+    assert validate(data, reference if with_reference else None) is data
+
+
+def test_evaluate_run_rejects_zero_reference_annotation_id(reference, tmp_path):
+    predictions = {name: deepcopy(reference) for name in ["manual", "ai_prelabel", "ai_assisted"]}
+    predictions["ai_prelabel"]["annotations"][0]["score"] = .9
+    reference["annotations"][0]["id"] = 0
+    config = dict(data_kind="synthetic_fixture", tie_seeds=[17], bootstrap_samples=20)
+    with pytest.raises(ValueError, match="Annotation ID must be a positive integer"):
+        evaluate_run(reference, predictions, tmp_path / "runs", config)
+    assert not (tmp_path / "runs").exists()
+
+
+def test_evaluate_run_positive_annotation_ids_preserve_perfect_ap(reference, tmp_path):
+    from annotabench.data import read_json
+
+    reference["annotations"].append(dict(reference["annotations"][0], id=2, bbox=[50,50,10,10]))
+    predictions = {name: deepcopy(reference) for name in ["manual", "ai_prelabel", "ai_assisted"]}
+    for annotation in predictions["ai_prelabel"]["annotations"]:
+        annotation["score"] = .9
+    config = dict(data_kind="synthetic_fixture", tie_seeds=[17], bootstrap_samples=20)
+    path = evaluate_run(reference, predictions, tmp_path, config)
+    for metrics in read_json(path / "result.json")["metrics"].values():
+        assert metrics["coco_ap"]["map_50_95"] == pytest.approx(1)
+        assert metrics["coco_ap"]["ap50"] == pytest.approx(1)
+
+
+def test_import_coco_normalizes_zero_annotation_id(reference):
+    exported = deepcopy(reference)
+    exported["annotations"][0]["id"] = 0
+    normalized = import_coco(reference, [exported])
+    assert normalized["annotations"][0]["id"] == 1
+    assert validate(normalized, reference) is normalized
+    assert exported["annotations"][0]["id"] == 0
+
+
 def test_cvat_remap_and_missing_export(reference):
     exported=deepcopy(reference)
     exported["images"][0]["id"]=99

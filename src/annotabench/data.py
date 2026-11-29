@@ -46,6 +46,9 @@ def validate(data, reference=None, require_scores=False):
             raise ValueError("file_name must be a relative path without traversal")
     ids = set()
     for annotation in data["annotations"]:
+        ann_id = annotation.get("id")
+        if isinstance(ann_id, bool) or not isinstance(ann_id, int) or ann_id <= 0:
+            raise ValueError("Annotation ID must be a positive integer")
         if annotation["id"] in ids:
             raise ValueError("Duplicate annotation ID")
         ids.add(annotation["id"])

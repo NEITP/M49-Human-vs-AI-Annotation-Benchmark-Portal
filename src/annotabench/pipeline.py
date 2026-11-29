@@ -55,6 +55,120 @@ def prepare(labels_path, image_root, output, pilot_count=12, final_count=48, see
         write_json(Path(output) / f"{split}.reference.json", data)
 
 
+def prepare_kitti(labels_dir, image_root, output, pilot_count=12, final_count=48,
+                  seed=17, van_policy="exclude", skip_dontcare_images=False):
+    """Convert KITTI 2D labels to audited-later, four-category reference splits.
+
+    Label counters describe each exported split; skipped_dontcare_images counts
+    exclusions from the entire readable source pool before seeded sampling.
+    """
+    if van_policy not in ("exclude", "car", "truck"):
+        raise ValueError("van_policy must be exclude, car, or truck")
+    if pilot_count < 0 or final_count < 0 or pilot_count + final_count <= 0:
+        raise ValueError("Split counts must be nonnegative and have a positive total")
+    aliases = {"Car": "car", "Truck": "truck", "Pedestrian": "pedestrian"}
+    if van_policy != "exclude":
+        aliases["Van"] = van_policy
+    image_root = Path(image_root)
+    image_paths = {}
+    for path in sorted(image_root.iterdir()):
+        if path.is_file() and path.suffix.lower() in (".png", ".jpg", ".jpeg"):
+            image_paths.setdefault(path.stem, []).append(path)
+    candidates = []
+    skipped_dontcare_images = 0
+    for label_path in sorted(Path(labels_dir).glob("*.txt")):
+        stem = label_path.stem
+        matches = image_paths.get(stem, [])
+        if len(matches) > 1:
+            raise ValueError(f"Ambiguous image files for stem: {stem}")
+        if not matches:
+            continue
+        path = matches[0]
+        try:
+            with Image.open(path) as image:
+                width, height = image.size
+                image.load()
+        except OSError:
+            continue
+        boxes, excluded = [], {}
+        dontcare_count = clipped_boxes = 0
+        for line_number, line in enumerate(label_path.read_text(encoding="utf-8").splitlines(), 1):
+            parts = line.split()
+            if not parts:
+                continue
+            try:
+                if len(parts) < 15:
+                    raise ValueError("Expected at least 15 fields")
+                raw_type = parts[0]
+                truncated, occluded = float(parts[1]), int(parts[2])
+                numbers = [float(value) for value in parts[1:]]
+                if not all(math.isfinite(value) for value in numbers):
+                    raise ValueError("Non-finite KITTI value")
+                x1, y1, x2, y2 = numbers[3:7]
+                if x2 <= x1 or y2 <= y1:
+                    raise ValueError("Degenerate KITTI bbox")
+                cx1, cx2 = (min(max(x, 0.0), float(width)) for x in (x1, x2))
+                cy1, cy2 = (min(max(y, 0.0), float(height)) for y in (y1, y2))
+                cw, ch = cx2 - cx1, cy2 - cy1
+                if cw <= 0 or ch <= 0:
+                    raise ValueError("KITTI bbox lies entirely outside image")
+            except ValueError as error:
+                raise ValueError(f"Invalid KITTI label {label_path.name}:{line_number}: {error}") from error
+            if raw_type == "DontCare":
+                dontcare_count += 1
+                continue
+            category = aliases.get(raw_type)
+            if category is None:
+                excluded[raw_type] = excluded.get(raw_type, 0) + 1
+                continue
+            was_clipped = (cx1, cy1, cx2, cy2) != (x1, y1, x2, y2)
+            clipped_boxes += int(was_clipped)
+            boxes.append(dict(category_id=CLASSES.index(category) + 1,
+                bbox=[cx1, cy1, cw, ch], area=cw * ch, iscrowd=0,
+                attributes=dict(kitti_type=raw_type, truncated=truncated,
+                                occluded=occluded, clipped=was_clipped)))
+        if skip_dontcare_images and dontcare_count:
+            skipped_dontcare_images += 1
+            continue
+        candidates.append(dict(path=path, stem=stem, width=width, height=height,
+            boxes=boxes, dontcare_count=dontcare_count, clipped_boxes=clipped_boxes,
+            excluded_labels=excluded))
+    if len(candidates) < pilot_count + final_count:
+        raise ValueError("Not enough readable KITTI images for requested splits")
+    random.Random(seed).shuffle(candidates)
+    outputs = {}
+    for split, records in (("pilot", candidates[:pilot_count]),
+                           ("final", candidates[pilot_count:pilot_count + final_count])):
+        if not records:
+            continue
+        stats = dict(dontcare_boxes=0, clipped_boxes=0, excluded_labels={},
+                     skipped_dontcare_images=skipped_dontcare_images)
+        data = dict(info=dict(dataset="KITTI", split=split, seed=seed,
+            status="reference_requires_audit", category_aliases=dict(aliases),
+            van_policy=van_policy, skip_dontcare_images=skip_dontcare_images,
+            unsupported_classes=["bus"], conversion_stats=stats,
+            conversion_stats_scope="Label counts cover this split; skipped_dontcare_images covers the source pool",
+            limitations=["KITTI has no native bus class; Tram is excluded, not mapped to bus",
+                         "DontCare regions are counted only, never encoded as iscrowd or ignore; predictions there may count as false positives unless these images are skipped"]),
+            images=[], annotations=[], categories=[dict(id=i, name=n) for i, n in enumerate(CLASSES, 1)])
+        for index, record in enumerate(records, 1):
+            data["images"].append(dict(id=index,
+                file_name=record["path"].relative_to(image_root).as_posix(),
+                width=record["width"], height=record["height"], sha256=file_hash(record["path"]),
+                attributes=dict(kitti_stem=record["stem"], dontcare_count=record["dontcare_count"])))
+            stats["dontcare_boxes"] += record["dontcare_count"]
+            stats["clipped_boxes"] += record["clipped_boxes"]
+            for raw_type, count in record["excluded_labels"].items():
+                stats["excluded_labels"][raw_type] = stats["excluded_labels"].get(raw_type, 0) + count
+            for box in record["boxes"]:
+                data["annotations"].append(dict(box, id=len(data["annotations"]) + 1, image_id=index))
+        validate(data)
+        destination = Path(output) / f"{split}.reference.json"
+        write_json(destination, data)
+        outputs[split] = destination
+    return outputs
+
+
 def assignments(reference, output, seed=17):
     """Complete ordered-pair blocks, ensuring each image is seen once per person."""
     images = reference["images"][:]
@@ -110,7 +224,14 @@ def infer(reference, image_root, weights, output, conf=0.05, nms_iou=0.7, imgsz=
 
 
 def read_timings(path):
+    return timing_breakdown(path)["totals"]
+
+
+def timing_breakdown(path):
+    """Aggregate validated human timing sessions with optional participant/block IDs."""
     totals = {name:0.0 for name in WORKFLOWS}
+    wall_totals = {name:0.0 for name in WORKFLOWS}
+    by_annotator, by_block = {}, {}
     seen = set()
     with Path(path).open(encoding="utf-8-sig", newline="") as source:
         for row in csv.DictReader(source):
@@ -122,13 +243,36 @@ def read_timings(path):
             wall = float(row["wall_seconds"])
             if not 0 <= duration <= wall < float("inf"):
                 raise ValueError("Timing requires 0 <= active_seconds <= wall_seconds")
-            totals[row["workflow"]] += duration
+            workflow = row["workflow"]
+            totals[workflow] += duration
+            wall_totals[workflow] += wall
+            annotator, block = (row.get("annotator") or "").strip(), (row.get("block") or "").strip()
+            if annotator:
+                item = by_annotator.setdefault(annotator, {}).setdefault(workflow,
+                    dict(active_seconds=0.0, wall_seconds=0.0, sessions=0, blocks=[]))
+                item["active_seconds"] += duration
+                item["wall_seconds"] += wall
+                item["sessions"] += 1
+                if block and block not in item["blocks"]:
+                    item["blocks"].append(block)
+                    item["blocks"].sort()
+            if block:
+                item = by_block.setdefault(block, dict(annotator=annotator, workflow=workflow,
+                    active_seconds=0.0, wall_seconds=0.0, sessions=0))
+                if (item["annotator"], item["workflow"]) != (annotator, workflow):
+                    raise ValueError("Timing block has conflicting annotator or workflow")
+                item["active_seconds"] += duration
+                item["wall_seconds"] += wall
+                item["sessions"] += 1
     if not all(totals[w] > 0 for w in ("manual", "ai_assisted")):
         raise ValueError("Both human workflows require measured timing")
-    return totals
+    return dict(totals=totals, wall_totals=wall_totals, session_count=len(seen),
+                by_annotator=dict(sorted(by_annotator.items())), by_block=dict(sorted(by_block.items())))
 
 
-def evaluate_run(reference, predictions, output_root, config, timings=None, inference_metadata=None):
+def evaluate_run(reference, predictions, output_root, config, timings=None, inference_metadata=None, timing_details=None):
+    if timings is not None and timing_details is not None and timing_details.get("totals") != timings:
+        raise ValueError("Timing breakdown totals do not match timings")
     validate(reference)
     if not config.get("tie_seeds", [17,23,31]) or config.get("bootstrap_samples",1000) < 1:
         raise ValueError("At least one tie seed and one bootstrap sample are required")
@@ -155,7 +299,7 @@ def evaluate_run(reference, predictions, output_root, config, timings=None, infe
     source_hash = digest({path.name:file_hash(path) for path in Path(__file__).parent.glob("*.py")})
     environment = {name:importlib.metadata.version(name) for name in ["numpy","scipy","pycocotools"]}
     identity = dict(reference=digest(reference), predictions={k:digest(v) for k,v in predictions.items()},
-                    config=config, timings=timings, inference_metadata=inference_metadata, engine_version="0.1.0",
+                    config=config, timings=timings, inference_metadata=inference_metadata, timing_details=timing_details, engine_version="0.1.0",
                     evaluator_source_sha256=source_hash, environment=environment)
     run_id = digest(identity)
     root = Path(output_root)
@@ -177,11 +321,16 @@ def evaluate_run(reference, predictions, output_root, config, timings=None, infe
         cost = None
         if all(v is not None for v in [human_seconds, machine_seconds, hourly_human, hourly_machine]):
             cost = (human_seconds*hourly_human + machine_seconds*hourly_machine)/3600
+        image_count, submitted_boxes = len(reference["images"]), len(prediction["annotations"])
+        sequential_seconds = human_seconds+machine_seconds if human_seconds is not None and machine_seconds is not None else None
         values["resources"] = dict(human_active_seconds=human_seconds, inference_seconds=machine_seconds,
-            sequential_seconds=human_seconds+machine_seconds if human_seconds is not None and machine_seconds is not None else None,
+            sequential_seconds=sequential_seconds, image_count=image_count, submitted_boxes=submitted_boxes,
+            human_seconds_per_image=human_seconds/image_count if human_seconds is not None and image_count else None,
+            human_seconds_per_box=human_seconds/submitted_boxes if human_seconds is not None and submitted_boxes > 0 else None,
+            sequential_seconds_per_image=sequential_seconds/image_count if sequential_seconds is not None and image_count else None,
             cost=cost, currency=config.get("currency"), cost_basis="configured rates; independent workflow accounting")
         metrics[name] = values
-    result = dict(run_id=run_id, data_kind=config["data_kind"], provenance=identity, metrics=metrics,
+    result = dict(run_id=run_id, data_kind=config["data_kind"], provenance=identity, metrics=metrics, timing_breakdown=timing_details,
         correction=correction(predictions["ai_prelabel"], predictions["ai_assisted"], config.get("correction_match_iou",0.5),config.get("geometry_pixels",1.0)),
         paired_bootstrap=paired_bootstrap(reference, metrics["manual"]["per_image"], metrics["ai_assisted"]["per_image"], samples=config.get("bootstrap_samples",1000)),
         limitations=["Human constant-score AP depends on tied-score ordering", "COCO AP caps detections at 100 per image/category; F1 uses all submitted boxes", "Correction counts infer net edits from snapshots", "Timing CSV is self-reported and requires session audit", "Local portal exposes reference overlays after submission lock"])

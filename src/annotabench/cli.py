@@ -3,7 +3,7 @@ import zipfile
 from pathlib import Path
 
 from .data import WORKFLOWS, import_coco, read_json, validate, write_json
-from .pipeline import assignments, evaluate_run, infer, prepare, read_timings
+from .pipeline import assignments, evaluate_run, infer, prepare, prepare_kitti, read_timings, timing_breakdown
 
 
 def main():
@@ -16,6 +16,15 @@ def main():
     command.add_argument("--pilot", type=int, default=12)
     command.add_argument("--final", type=int, default=48)
     command.add_argument("--seed", type=int, default=17)
+    command = commands.add_parser("prepare-kitti")
+    command.add_argument("--labels-dir", required=True)
+    command.add_argument("--images", required=True)
+    command.add_argument("--output", required=True)
+    command.add_argument("--pilot", type=int, default=12)
+    command.add_argument("--final", type=int, default=48)
+    command.add_argument("--seed", type=int, default=17)
+    command.add_argument("--van-policy", choices=["exclude", "car", "truck"], default="exclude")
+    command.add_argument("--skip-dontcare-images", action="store_true")
     command = commands.add_parser("assign")
     command.add_argument("--reference", required=True)
     command.add_argument("--output", required=True)
@@ -47,6 +56,9 @@ def main():
     args = parser.parse_args()
     if args.command == "prepare":
         prepare(args.labels,args.images,args.output,args.pilot,args.final,args.seed)
+    elif args.command == "prepare-kitti":
+        prepare_kitti(args.labels_dir, args.images, args.output, args.pilot, args.final,
+                      args.seed, args.van_policy, args.skip_dontcare_images)
     elif args.command == "assign":
         assignments(validate(read_json(args.reference)),args.output)
     elif args.command == "infer":
@@ -64,7 +76,8 @@ def main():
         predictions = {w:read_json(getattr(args,w)) for w in WORKFLOWS}
         output = evaluate_run(read_json(args.reference),predictions,args.output,read_json(args.config),
             read_timings(args.timings) if args.timings else None,
-            read_json(args.inference_metadata) if args.inference_metadata else None)
+            read_json(args.inference_metadata) if args.inference_metadata else None,
+            timing_details=timing_breakdown(args.timings) if args.timings else None)
         print(output)
 
 

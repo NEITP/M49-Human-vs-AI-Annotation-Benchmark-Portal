@@ -5,6 +5,7 @@ not authenticate users: CVAT still authenticates and authorizes every request.
 """
 import json
 import os
+import re
 from urllib.parse import urlsplit
 from http.cookies import SimpleCookie
 import httpx
@@ -36,7 +37,7 @@ def rewrite_links(value, origin):
 @app.api_route("/{path:path}", methods=["GET","HEAD","POST","PUT","PATCH","DELETE","OPTIONS"])
 async def proxy(path: str, request: Request):
     origin = public_origin()
-    if request.url.path.rstrip("/") == "/api/auth/register":
+    if re.sub(r"/+", "/", request.url.path).rstrip("/").lower() == "/api/auth/register":
         return Response("Registration is managed by A5", status_code=403)
     if request.method not in ("GET", "HEAD", "OPTIONS"):
         supplied = request.headers.get("origin")

@@ -40,7 +40,7 @@ Dùng pycocotools COCOeval với AP50 và mAP@[.50:.95], 101 điểm recall, max
 
 ## Correction và timing
 
-Ghép snapshot AI trước/sau bằng hình học 1–1 không ràng buộc lớp, IoU >= 0.50. Chênh một trong bốn cạnh vượt 1 pixel được tính đổi hình học. Ghi riêng số thêm, xóa, đổi lớp và đổi hình học. Correction rate=(số xóa+số hộp được ghép có đổi lớp hoặc hình học)/số hộp AI ban đầu. Một hộp có hai loại sửa tính một lần trong tử số chung. Addition rate=số thêm/số hộp cuối. Thay đổi lớn có thể thành một lần xóa và thêm. Đây là thay đổi ròng, thiếu thông tin về những thao tác đã hoàn tác.
+Khóa 1–1 các hộp không đổi giữa snapshot AI trước/sau (cùng lớp, lệch cạnh <= 1 pixel, IoU >= 0.50) trước khi ghép hình học 1–1 các hộp còn lại không ràng buộc lớp, IoU >= 0.50. Chênh một trong bốn cạnh vượt 1 pixel được tính đổi hình học. Ghi riêng số thêm, xóa, đổi lớp và đổi hình học. Correction rate=(số xóa+số hộp được ghép có đổi lớp hoặc hình học)/số hộp AI ban đầu. Một hộp có hai loại sửa tính một lần trong tử số chung. Addition rate=số thêm/số hộp cuối. Thay đổi lớn có thể thành một lần xóa và thêm. Đây là thay đổi ròng, thiếu thông tin về những thao tác đã hoàn tác.
 
 Đo active time theo block, gồm xem ảnh, sửa, review và xác nhận. Pause khi nghỉ hoặc làm công việc khác. Wall time chạy từ start tới submit. Timer xuất CSV có session_id. Người phụ trách audit đối chiếu assignment và log CVAT, tránh nộp trùng hoặc thiếu. CSV tổng hợp chưa tự kiểm chứng người thật hay tự động xác minh block ảnh, cần lưu bảng đối chiếu trong hồ sơ run.
 
