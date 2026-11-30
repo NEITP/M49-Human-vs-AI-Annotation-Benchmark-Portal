@@ -273,6 +273,11 @@ def lock_final(payload: dict, request: Request):
     if not config_path.is_file():
         raise HTTPException(422, "Automation configuration file not found")
     config = read_json(config_path)
+    from .automation import validate_seed_conf
+    try:
+        validate_seed_conf(config["inference"])
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
     weights_value = config.get("weights")
     if not isinstance(weights_value, str) or not weights_value.strip():
         raise HTTPException(422, "Configured model weights file not found")

@@ -52,6 +52,7 @@ def main():
     command.add_argument("--config", required=True)
     command.add_argument("--timings")
     command.add_argument("--inference-metadata")
+    command.add_argument("--prelabel-seed")
     command.add_argument("--output", default="artifacts/runs")
     args = parser.parse_args()
     if args.command == "prepare":
@@ -77,7 +78,8 @@ def main():
         output = evaluate_run(read_json(args.reference),predictions,args.output,read_json(args.config),
             read_timings(args.timings) if args.timings else None,
             read_json(args.inference_metadata) if args.inference_metadata else None,
-            timing_details=timing_breakdown(args.timings) if args.timings else None)
+            timing_details=timing_breakdown(args.timings) if args.timings else None,
+            prelabel_seed=read_json(args.prelabel_seed) if args.prelabel_seed else None)
         print(output)
 
 

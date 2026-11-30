@@ -4,6 +4,7 @@ import csv
 from datetime import datetime, timezone
 import io
 import json
+import math
 import os
 import time
 import urllib.error
@@ -236,9 +237,12 @@ def migrate_state(state, reference, prediction, plan, server, state_path):
     return state
 
 
-def collect(client, reference, plan, state, output):
+def collect(client, reference, plan, state, output, prelabel_path=None):
     """Only export completed jobs; no inference is substituted for human work."""
-    if state.get("binding") and state["binding"] != experiment_binding(reference, read_json(Path(output).parent / "ai_prelabel.json"), plan, client.url):
+    if prelabel_path is None:
+        seed_path = Path(output).parent / "ai_prelabel_seed.json"
+        prelabel_path = seed_path if seed_path.exists() else Path(output).parent / "ai_prelabel.json"
+    if state.get("binding") and state["binding"] != experiment_binding(reference, read_json(prelabel_path), plan, client.url):
         raise ValueError("Collection experiment binding changed")
     waiting = []
     for spec in plan:
@@ -352,7 +356,28 @@ def measured_timings(path, plan):
     return read_timings(path)
 
 
+def validate_seed_conf(settings):
+    value = settings.get("cvat_seed_conf")
+    if value is None:
+        return None
+    if (isinstance(value, bool) or not isinstance(value, (int, float))
+            or not 0 < value <= 1 or not math.isfinite(value)):
+        raise ValueError("cvat_seed_conf must be a finite number in (0,1]")
+    if settings.get("conf") is not None and not float(value) >= float(settings["conf"]):
+        raise ValueError("cvat_seed_conf must be >= conf")
+    return float(value)
+
+
+def seed_prelabel(reference, prediction, settings):
+    seed_conf = validate_seed_conf(settings)
+    if seed_conf is None:
+        return prediction
+    from .pipeline import filter_predictions
+    return filter_predictions(prediction, reference, seed_conf)
+
+
 def infer_once(reference, settings, output, image_root, weights):
+    validate_seed_conf(settings)
     from .pipeline import infer
     metadata_path = Path(str(output) + ".metadata.json")
     if Path(output).exists() or metadata_path.exists():
@@ -366,13 +391,15 @@ def infer_once(reference, settings, output, image_root, weights):
         if any(metadata["config"].get(k) != v for k, v in expected.items()) or metadata["model_sha256"] != file_hash(weights):
             raise ValueError("Inference settings/checkpoint changed; create a new experiment")
         return prediction
-    infer(reference, image_root, str(weights), str(output), **settings)
+    infer(reference, image_root, str(weights), str(output),
+          **{key: settings[key] for key in ("conf", "nms_iou", "imgsz", "device", "seed")})
     return read_json(output)
 
 
 def verify_final_lock(lock_path, config, reference, assignments_path,
                       benchmark_config_path="configs/benchmark.json", guide_path="docs/annotation-guide.md"):
     """Verify frozen experiment inputs, independently of audited label revisions."""
+    validate_seed_conf(config["inference"])
     if not Path(lock_path).is_file():
         raise ValueError("Final requires final-lock.json")
     lock = read_json(lock_path)
@@ -406,6 +433,7 @@ def main():
     parser.add_argument("--credentials", default="artifacts/automation/.cvat-session.json")
     args = parser.parse_args()
     config = read_json(args.config)
+    seed_conf = validate_seed_conf(config.get("inference", {}))
     reference = validate(read_json(f"artifacts/data/{args.split}.reference.json"))
     assignments_path = "artifacts/data/assignments.json" if args.split == "final" else "artifacts/data/pilot.assignments.json"
     plan = task_plan(reference, read_json(assignments_path), args.split)
@@ -435,6 +463,15 @@ def main():
         status.update(status="inference_ready", boxes=len(prediction["annotations"]))
         if args.step == "infer" or not (root / "status.json").exists():
             atomic_json(root / "status.json", status)
+    seed_prediction = None
+    if seed_conf is not None:
+        seed_prediction = seed_prelabel(reference, read_json(output), config["inference"])
+        seed_output = root / "ai_prelabel_seed.json"
+        if seed_output.exists():
+            if digest(read_json(seed_output)) != digest(seed_prediction):
+                raise ValueError("Seeded prelabel snapshot changed; create a new experiment")
+        else:
+            atomic_json(seed_output, seed_prediction)
     if args.step == "infer":
         print(json.dumps(status))
         return
@@ -443,11 +480,11 @@ def main():
     status["cvat_user"] = user["username"]
     state_path = root / "state.json"
     if args.step in ("sync", "all"):
-        state = synchronize(client, reference, validate(read_json(output), reference, require_scores=True), plan, state_path, "artifacts/images")
+        state = synchronize(client, reference, seed_prediction if seed_prediction is not None else validate(read_json(output), reference, require_scores=True), plan, state_path, "artifacts/images")
         status["status"] = "cvat_tasks_ready"
     else:
         state = read_json(state_path)
-        state = migrate_state(state, reference, read_json(output), plan, client.url, state_path)
+        state = migrate_state(state, reference, seed_prediction if seed_prediction is not None else read_json(output), plan, client.url, state_path)
     temporary_worklist = root / "worklist.csv.tmp"
     with temporary_worklist.open("w", encoding="utf-8-sig", newline="") as target:
         writer = csv.DictWriter(target, fieldnames=["annotator", "workflow", "block", "url"])
@@ -470,11 +507,14 @@ def main():
         else:
             from .pipeline import evaluate_run, timing_breakdown
             evaluation_config = dict(read_json("configs/benchmark.json"), reference_audit_confirmed=True, automation_audit=audit_record)
+            if seed_conf is not None:
+                evaluation_config["cvat_seed_conf"] = seed_conf
             predictions = {name: read_json(root / "submissions" / f"{name}.json") for name in ("manual", "ai_assisted")}
             predictions["ai_prelabel"] = read_json(output)
             run = evaluate_run(reference, predictions, "artifacts/runs", evaluation_config,
                                measured_timings(timings, plan), read_json(str(output) + ".metadata.json"),
-                               timing_details=timing_breakdown(timings))
+                               timing_details=timing_breakdown(timings),
+                               **({"prelabel_seed": seed_prediction} if seed_prediction is not None else {}))
             status.update(status="evaluated", run=str(run))
     atomic_json(root / "status.json", status)
     print(json.dumps(status, indent=2))

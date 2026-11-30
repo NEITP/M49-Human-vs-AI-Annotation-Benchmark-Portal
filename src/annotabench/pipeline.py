@@ -1,4 +1,5 @@
 import csv
+from copy import deepcopy
 import importlib.metadata
 import json
 import math
@@ -270,7 +271,22 @@ def timing_breakdown(path):
                 by_annotator=dict(sorted(by_annotator.items())), by_block=dict(sorted(by_block.items())))
 
 
-def evaluate_run(reference, predictions, output_root, config, timings=None, inference_metadata=None, timing_details=None):
+def filter_predictions(prediction, reference, min_conf):
+    """Derive an operating snapshot without changing the full AP input."""
+    if (isinstance(min_conf, bool) or not isinstance(min_conf, (int, float))
+            or not 0 < min_conf <= 1 or not math.isfinite(min_conf)):
+        raise ValueError("min_conf must be a finite number in (0,1]")
+    validate(prediction, reference, require_scores=True)
+    filtered = deepcopy(prediction)
+    filtered["annotations"] = [a for a in filtered["annotations"] if a["score"] >= float(min_conf)]
+    for index, annotation in enumerate(filtered["annotations"], 1):
+        annotation["id"] = index
+    filtered["info"] = dict(filtered.get("info") or {}, filtered_min_conf=float(min_conf))
+    validate(filtered, reference, require_scores=True)
+    return filtered
+
+
+def evaluate_run(reference, predictions, output_root, config, timings=None, inference_metadata=None, timing_details=None, prelabel_seed=None):
     if timings is not None and timing_details is not None and timing_details.get("totals") != timings:
         raise ValueError("Timing breakdown totals do not match timings")
     validate(reference)
@@ -290,6 +306,8 @@ def evaluate_run(reference, predictions, output_root, config, timings=None, infe
         raise ValueError("Exactly three workflows required")
     for name, prediction in predictions.items():
         validate(prediction, reference, require_scores=name == "ai_prelabel")
+    if prelabel_seed is not None:
+        validate(prelabel_seed, reference, require_scores=True)
     if inference_metadata and inference_metadata["manifest_sha256"] != digest(reference["images"]):
         raise ValueError("Inference metadata manifest mismatch")
     if inference_metadata and inference_metadata.get("predictions_sha256") != digest(predictions["ai_prelabel"]):
@@ -301,6 +319,8 @@ def evaluate_run(reference, predictions, output_root, config, timings=None, infe
     identity = dict(reference=digest(reference), predictions={k:digest(v) for k,v in predictions.items()},
                     config=config, timings=timings, inference_metadata=inference_metadata, timing_details=timing_details, engine_version="0.1.0",
                     evaluator_source_sha256=source_hash, environment=environment)
+    if prelabel_seed is not None:
+        identity["prelabel_seed"] = digest(prelabel_seed)
     run_id = digest(identity)
     root = Path(output_root)
     root.mkdir(parents=True, exist_ok=True)
@@ -331,9 +351,12 @@ def evaluate_run(reference, predictions, output_root, config, timings=None, infe
             cost=cost, currency=config.get("currency"), cost_basis="configured rates; independent workflow accounting")
         metrics[name] = values
     result = dict(run_id=run_id, data_kind=config["data_kind"], provenance=identity, metrics=metrics, timing_breakdown=timing_details,
-        correction=correction(predictions["ai_prelabel"], predictions["ai_assisted"], config.get("correction_match_iou",0.5),config.get("geometry_pixels",1.0)),
+        correction=correction(prelabel_seed if prelabel_seed is not None else predictions["ai_prelabel"], predictions["ai_assisted"], config.get("correction_match_iou",0.5),config.get("geometry_pixels",1.0)),
         paired_bootstrap=paired_bootstrap(reference, metrics["manual"]["per_image"], metrics["ai_assisted"]["per_image"], samples=config.get("bootstrap_samples",1000)),
         limitations=["Human constant-score AP depends on tied-score ordering", "COCO AP caps detections at 100 per image/category; F1 uses all submitted boxes", "Correction counts infer net edits from snapshots", "Timing CSV is self-reported and requires session audit", "Local portal exposes reference overlays after submission lock"])
+    result["ai_prelabel_operating"] = quality(reference, prelabel_seed) if prelabel_seed is not None else None
+    if prelabel_seed is not None:
+        result["correction"]["baseline"] = "cvat_seed_snapshot"
     temporary = Path(tempfile.mkdtemp(prefix=".pending-",dir=root))
     try:
         write_json(temporary / "result.json", result)
