@@ -3,22 +3,83 @@ const labels = {manual:'Manual',ai_prelabel:'AI-prelabel',ai_assisted:'AI-assist
 const names = ['car','truck','bus','pedestrian'];
 let current = null;
 let imageRequest = 0;
-const number = (value, digits=3) => value === null || value === undefined ? 'N/A' : Number(value).toFixed(digits);
+const number = (value, digits=3) => value === null || value === undefined || !Number.isFinite(Number(value)) ? 'N/A' : Number(value).toFixed(digits);
+const minutes = value => value == null ? null : value / 60;
+const workflowLabel = key => labels[key] ?? key ?? 'N/A';
+function tableRow(body, values) {
+  const row = document.createElement('tr');
+  for (const value of values) {
+    const cell = document.createElement('td');
+    cell.textContent = value ?? 'N/A';
+    row.append(cell);
+  }
+  body.append(row);
+}
+function emptyTable(body, columns, message) {
+  const row = document.createElement('tr');
+  const cell = document.createElement('td');
+  cell.colSpan = columns;
+  cell.textContent = message;
+  row.append(cell);
+  body.append(row);
+}
+function renderTiming() {
+  const manual = current.metrics?.manual?.resources ?? {};
+  const assisted = current.metrics?.ai_assisted?.resources ?? {};
+  if (manual.human_active_seconds > 0 && assisted.human_active_seconds > 0) {
+    const delta = manual.human_seconds_per_image == null || assisted.human_seconds_per_image == null
+      ? null : (manual.human_seconds_per_image - assisted.human_seconds_per_image) / 60;
+    $('speed-summary').textContent = `Speedup Manual / AI-assisted: ${number(manual.human_active_seconds / assisted.human_active_seconds, 2)}× · Chênh lệch Manual − AI-assisted: ${number(delta)} phút/ảnh (công người).`;
+  } else {
+    $('speed-summary').textContent = 'Chưa đủ dữ liệu timing để tính speedup (N/A)';
+  }
+  const message = 'Chưa có dữ liệu phân rã thời gian theo annotator/block.';
+  const annotators = $('annotator-timing-body');
+  const blocks = $('block-timing-body');
+  annotators.replaceChildren(); blocks.replaceChildren();
+  for (const [annotator, workflows] of Object.entries(current.timing_breakdown?.by_annotator ?? {}).sort(([a], [b]) => a.localeCompare(b))) {
+    for (const [workflow, item] of Object.entries(workflows ?? {}).sort(([a], [b]) => a.localeCompare(b))) {
+      tableRow(annotators, [annotator, workflowLabel(workflow), number(minutes(item?.active_seconds)),
+        number(minutes(item?.wall_seconds)), number(item?.sessions, 0), item?.blocks?.join(', ') ?? 'N/A']);
+    }
+  }
+  for (const [block, item] of Object.entries(current.timing_breakdown?.by_block ?? {}).sort(([a], [b]) => a.localeCompare(b))) {
+    tableRow(blocks, [block, item?.annotator, workflowLabel(item?.workflow), number(minutes(item?.active_seconds)),
+      number(minutes(item?.wall_seconds)), number(item?.sessions, 0)]);
+  }
+  if (!annotators.children.length) emptyTable(annotators, 6, message);
+  if (!blocks.children.length) emptyTable(blocks, 6, message);
+}
+function renderTimeofday() {
+  const body = $('timeofday-body');
+  body.replaceChildren();
+  const buckets = [...new Set(Object.values(current.metrics ?? {}).flatMap(m => Object.keys(m.by_timeofday ?? {})))].sort();
+  for (const bucket of buckets) {
+    for (const workflow of Object.keys(labels)) {
+      const q = current.metrics?.[workflow]?.by_timeofday?.[bucket] ?? {};
+      tableRow(body, [bucket, labels[workflow], number(q.images, 0), number(q.precision),
+        number(q.recall), number(q.f1), number(q.matched_iou)]);
+    }
+  }
+  if (!buckets.length) emptyTable(body, 7, 'Không có phân nhóm timeofday.');
+}
 async function json(url) { const r = await fetch(url); if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); }
 function save(filename, text, type='application/json') {const url=URL.createObjectURL(new Blob([text],{type}));const a=document.createElement('a');a.href=url;a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 function render() {
   if (!current) return;
   $('metrics').replaceChildren(); $('bars').replaceChildren();
-  for (const [key,m] of Object.entries(current.metrics)) {
-    const q = $('class').value==='overall' ? m.overall : m.per_class[$('class').value];
-    const tr=document.createElement('tr');
-    const values=[labels[key],q.precision,q.recall,q.f1,q.matched_iou,m.coco_ap.map_50_95,m.resources.human_active_seconds===null?null:m.resources.human_active_seconds/60,m.resources.inference_seconds,m.resources.cost];
-    values.forEach((v,i)=>{const td=document.createElement('td');td.textContent=i?number(v):v;tr.append(td);});$('metrics').append(tr);
+  for (const [key,m] of Object.entries(current.metrics ?? {})) {
+    const q = ($('class').value==='overall' ? m.overall : m.per_class?.[$('class').value]) ?? {};
+    const r = m.resources ?? {};
+    const values=[q.precision,q.recall,q.f1,q.matched_iou,m.coco_ap?.map_50_95,minutes(r.human_active_seconds),r.inference_seconds,r.cost,r.human_seconds_per_image,r.human_seconds_per_box];
+    tableRow($('metrics'), [workflowLabel(key), ...values.map(v => number(v))]);
     const row=document.createElement('div');row.className='bar-row';const label=document.createElement('span');label.textContent=labels[key];const track=document.createElement('div');track.className='bar';const fill=document.createElement('span');fill.style.width=`${(q.f1??0)*100}%`;track.append(fill);const value=document.createElement('span');value.textContent=number(q.f1);row.append(label,track,value);$('bars').append(row);
   }
-  const c=current.correction;
-  $('correction').textContent=`Correction rate ${number(c.correction_rate)} · thêm ${c.added} · xóa ${c.deleted} · đổi lớp ${c.class_changed} · sửa hộp ${c.geometry_changed}. Các nhóm đổi lớp và sửa hộp có thể giao nhau.`;
-  $('notes').textContent=`CI 95% của chênh lệch F1 assisted − manual ${JSON.stringify(current.paired_bootstrap.percentile_95)}. Chi phí dùng đơn giá trong cấu hình. Human AP dùng score hằng và có độ nhạy thứ tự đồng điểm.`;
+  const c=current.correction ?? {};
+  $('correction').textContent=`Correction rate ${number(c.correction_rate)} trên ${number(c.initial_boxes, 0)} hộp AI ban đầu · Addition rate ${number(c.addition_rate)} trên ${number(c.final_boxes, 0)} hộp cuối · thêm ${number(c.added, 0)} · xóa ${number(c.deleted, 0)} · đổi lớp ${number(c.class_changed, 0)} · sửa hộp ${number(c.geometry_changed, 0)}. Các nhóm đổi lớp và sửa hộp có thể giao nhau.`;
+  $('notes').textContent=`CI 95% của chênh lệch F1 assisted − manual ${current.paired_bootstrap?.percentile_95 == null ? 'N/A' : JSON.stringify(current.paired_bootstrap.percentile_95)}. Chi phí dùng đơn giá trong cấu hình. Human AP dùng score hằng và có độ nhạy thứ tự đồng điểm.`;
+  renderTiming();
+  renderTimeofday();
 }
 $('run').onchange=async()=>{try{if(!$('run').value)return;const id=$('run').value;current=await json(`/runs/${id}/metrics`);if(id!==$('run').value)return;render();$('status').textContent=current.data_kind==='synthetic_fixture'?'DỮ LIỆU KIỂM THỬ TỔNG HỢP · Chỉ dùng kiểm tra phần mềm':'Dữ liệu thực · Kiểm tra provenance và audit trước khi kết luận';const images=await json(`/runs/${id}/images`);$('image').replaceChildren();for(const im of images){const option=document.createElement('option');option.value=im.id;option.textContent=im.file_name;$('image').append(option);}draw();}catch(e){$('status').textContent=e.message;}};
 $('class').onchange=render;$('download').onclick=()=>{if(current)save(`benchmark-${current.run_id}.json`,JSON.stringify(current,null,2));};
