@@ -6,6 +6,81 @@ let imageRequest = 0;
 const number = (value, digits=3) => value === null || value === undefined || !Number.isFinite(Number(value)) ? 'N/A' : Number(value).toFixed(digits);
 const minutes = value => value == null ? null : value / 60;
 const workflowLabel = key => labels[key] ?? key ?? 'N/A';
+function buildSummaryCsv(runData, classFilter) {
+  const header = 'run_id,data_kind,class_filter,workflow,precision,recall,f1,matched_iou,map_50_95,human_minutes,inference_seconds,human_seconds_per_image,human_seconds_per_box,cost';
+  const escape = value => '"' + String(value ?? 'N/A').replaceAll('"', '""') + '"';
+  const rows = Object.keys(labels).map(workflow => {
+    const m = runData?.metrics?.[workflow] ?? {};
+    const q = (classFilter === 'overall' ? m.overall : m.per_class?.[classFilter]) ?? {};
+    const r = m.resources ?? {};
+    return [runData?.run_id, runData?.data_kind, classFilter, workflow,
+      q.precision, q.recall, q.f1, q.matched_iou, m.coco_ap?.map_50_95,
+      minutes(r.human_active_seconds), r.inference_seconds, r.human_seconds_per_image,
+      r.human_seconds_per_box, r.cost].map(escape).join(',');
+  });
+  return '\ufeff' + [header, ...rows].join('\r\n') + '\r\n';
+}
+function classifyBoxes(gtBoxes, predBoxes, threshold=0.5) {
+  const iou = (a, b) => {
+    const [ax, ay, aw, ah] = a.bbox;
+    const [bx, by, bw, bh] = b.bbox;
+    const intersection = Math.max(0, Math.min(ax + aw, bx + bw) - Math.max(ax, bx))
+      * Math.max(0, Math.min(ay + ah, by + bh) - Math.max(ay, by));
+    const union = Math.max(0, aw) * Math.max(0, ah) + Math.max(0, bw) * Math.max(0, bh) - intersection;
+    return union > 0 ? intersection / union : 0;
+  };
+  const pairs = [];
+  gtBoxes.forEach((gt, g) => predBoxes.forEach((pred, p) => {
+    if (gt.category_id !== pred.category_id) return;
+    const overlap = iou(gt, pred);
+    if (overlap >= threshold) pairs.push({g, p, overlap});
+  }));
+  pairs.sort((a, b) => b.overlap - a.overlap || a.g - b.g || a.p - b.p);
+  const matchedGt = new Set(), matchedPred = new Set();
+  for (const {g, p} of pairs) {
+    if (matchedGt.has(g) || matchedPred.has(p)) continue;
+    matchedGt.add(g); matchedPred.add(p);
+  }
+  return {tp: predBoxes.filter((_, p) => matchedPred.has(p)),
+    fp: predBoxes.filter((_, p) => !matchedPred.has(p)),
+    fn: gtBoxes.filter((_, g) => !matchedGt.has(g))};
+}
+function addBar(body, labelText, fraction, valueText) {
+  const row = document.createElement('div'); row.className = 'bar-row';
+  const label = document.createElement('span'); label.textContent = labelText;
+  const track = document.createElement('div'); track.className = 'bar';
+  const fill = document.createElement('span');
+  fill.style.width = `${Number.isFinite(fraction) ? Math.max(0, Math.min(1, fraction)) * 100 : 0}%`;
+  track.append(fill);
+  const value = document.createElement('span'); value.textContent = valueText;
+  row.append(label, track, value); body.append(row);
+}
+function renderSummaryCharts() {
+  const operating = current.ai_prelabel_operating?.overall;
+  $('operating-summary').textContent = operating
+    ? `Snapshot AI seed vào CVAT · cvat_seed_conf ${number(current.provenance?.config?.cvat_seed_conf)} · Precision ${number(operating.precision)} · Recall ${number(operating.recall)} · F1@.50 ${number(operating.f1)} · Matched IoU ${number(operating.matched_iou)}. metrics["ai_prelabel"] vẫn giữ AP đầy đủ ở ngưỡng thấp.`
+    : 'Chế độ 1 ngưỡng (AI-prelabel dùng chung một snapshot cho AP và CVAT seed).';
+  const times = ['manual', 'ai_assisted'].map(w => current.metrics?.[w]?.resources?.human_active_seconds);
+  const timeBars = $('time-bars'); timeBars.replaceChildren();
+  if (times.every(value => Number.isFinite(value) && value > 0)) {
+    ['manual', 'ai_assisted'].forEach((w, i) => addBar(timeBars, labels[w], times[i] / Math.max(...times), `${number(minutes(times[i]))} phút`));
+  } else timeBars.textContent = 'Chưa có dữ liệu thời gian đo để vẽ biểu đồ.';
+  const correctionBars = $('correction-bars'); correctionBars.replaceChildren();
+  const c = current.correction ?? {};
+  if (c.initial_boxes > 0) {
+    for (const [label, count, denominator] of [['Xóa', c.deleted, c.initial_boxes], ['Đổi lớp', c.class_changed, c.initial_boxes], ['Sửa hộp', c.geometry_changed, c.initial_boxes], ['Thêm', c.added, c.final_boxes]]) {
+      const ratio = count == null || !(denominator > 0) ? null : count / denominator;
+      addBar(correctionBars, label, ratio, ratio == null ? 'N/A' : `${number(ratio * 100, 1)}%`);
+    }
+  } else correctionBars.textContent = 'Không có hộp AI ban đầu để vẽ phân bố chỉnh sửa.';
+}
+function renderImageMetrics(id, workflow) {
+  const q = current?.metrics?.[workflow]?.per_image?.find(item => String(item.image_id) === String(id));
+  const denominator = q && q.tp != null && q.fp != null && q.fn != null ? 2 * q.tp + q.fp + q.fn : null;
+  const f1 = denominator > 0 ? 2 * q.tp / denominator : null;
+  const matchedIou = q?.tp > 0 && q.iou_sum != null ? q.iou_sum / q.tp : null;
+  $('image-metrics').textContent = `TP ${number(q?.tp, 0)} · FP ${number(q?.fp, 0)} · FN ${number(q?.fn, 0)} · F1 ${number(f1)} · Matched IoU ${number(matchedIou)}`;
+}
 function tableRow(body, values) {
   const row = document.createElement('tr');
   for (const value of values) {
@@ -80,11 +155,53 @@ function render() {
   $('notes').textContent=`CI 95% của chênh lệch F1 assisted − manual ${current.paired_bootstrap?.percentile_95 == null ? 'N/A' : JSON.stringify(current.paired_bootstrap.percentile_95)}. Chi phí dùng đơn giá trong cấu hình. Human AP dùng score hằng và có độ nhạy thứ tự đồng điểm.`;
   renderTiming();
   renderTimeofday();
+  renderSummaryCharts();
 }
 $('run').onchange=async()=>{try{if(!$('run').value)return;const id=$('run').value;current=await json(`/runs/${id}/metrics`);if(id!==$('run').value)return;render();$('status').textContent=current.data_kind==='synthetic_fixture'?'DỮ LIỆU KIỂM THỬ TỔNG HỢP · Chỉ dùng kiểm tra phần mềm':'Dữ liệu thực · Kiểm tra provenance và audit trước khi kết luận';const images=await json(`/runs/${id}/images`);$('image').replaceChildren();for(const im of images){const option=document.createElement('option');option.value=im.id;option.textContent=im.file_name;$('image').append(option);}draw();}catch(e){$('status').textContent=e.message;}};
 $('class').onchange=render;$('download').onclick=()=>{if(current)save(`benchmark-${current.run_id}.json`,JSON.stringify(current,null,2));};
-async function draw(){if(!current||!$('image').value)return;const request=++imageRequest;const run=$('run').value;const id=$('image').value;try{const data=await json(`/runs/${run}/images/${id}`);const img=new Image();img.src=`/runs/${run}/images/${id}/file`;await img.decode();if(request!==imageRequest)return;const canvas=$('canvas');canvas.width=data.image.width;canvas.height=data.image.height;const ctx=canvas.getContext('2d');ctx.drawImage(img,0,0);const sets=$('gt').checked?['reference',$('workflow').value]:[$('workflow').value];for(const name of sets){ctx.strokeStyle=name==='reference'?'#29dc83':'#44aaff';ctx.fillStyle=ctx.strokeStyle;ctx.lineWidth=Math.max(2,canvas.width/450);ctx.font=`${Math.max(14,canvas.width/70)}px Arial`;for(const a of data.annotations[name]){ctx.strokeRect(...a.bbox);ctx.fillText(names[a.category_id-1],a.bbox[0],Math.max(18,a.bbox[1]-5));}}$('image-status').textContent=`${data.image.width} × ${data.image.height} px`; }catch(e){if(request!==imageRequest)return;const canvas=$('canvas');canvas.width=640;canvas.height=120;canvas.getContext('2d').clearRect(0,0,640,120);$('image-status').textContent='Ảnh chưa có trên máy chủ. Cấu hình ANNOTABENCH_IMAGES để xem lớp phủ.';}}
-for(const id of ['image','workflow','gt'])$(id).onchange=draw;
+$('download-csv').onclick = () => {
+  if (current) save('benchmark-' + current.run_id + '.csv', buildSummaryCsv(current, $('class').value), 'text/csv;charset=utf-8');
+};
+async function draw() {
+  const request = ++imageRequest;
+  const run = $('run').value, id = $('image').value, workflow = $('workflow').value;
+  renderImageMetrics(id, workflow);
+  if (!current || !id) return;
+  try {
+    const data = await json(`/runs/${run}/images/${id}`);
+    const img = new Image(); img.src = `/runs/${run}/images/${id}/file`;
+    await img.decode();
+    if (request !== imageRequest) return;
+    const canvas = $('canvas'); canvas.width = data.image.width; canvas.height = data.image.height;
+    const ctx = canvas.getContext('2d'); ctx.drawImage(img, 0, 0);
+    ctx.lineWidth = Math.max(2, canvas.width / 450);
+    ctx.font = `${Math.max(14, canvas.width / 70)}px Arial`;
+    function paint(boxes, color, prefix='', dashed=false) {
+      ctx.strokeStyle = color; ctx.fillStyle = color; ctx.setLineDash(dashed ? [6, 4] : []);
+      for (const a of boxes) {
+        ctx.strokeRect(...a.bbox);
+        ctx.fillText(prefix + (names[a.category_id - 1] ?? 'N/A'), a.bbox[0], Math.max(18, a.bbox[1] - 5));
+      }
+      ctx.setLineDash([]);
+    }
+    const gtBoxes = data.annotations?.reference ?? [], predBoxes = data.annotations?.[workflow] ?? [];
+    if ($('error-mode').checked) {
+      const boxes = classifyBoxes(gtBoxes, predBoxes);
+      paint(boxes.tp, '#16a34a', 'TP '); paint(boxes.fp, '#dc2626', 'FP ');
+      paint(boxes.fn, '#d97706', 'FN ', true);
+    } else {
+      if ($('gt').checked) paint(gtBoxes, '#29dc83');
+      paint(predBoxes, '#44aaff');
+    }
+    $('image-status').textContent = `${data.image.width} × ${data.image.height} px`;
+  } catch (e) {
+    if (request !== imageRequest) return;
+    const canvas = $('canvas'); canvas.width = 640; canvas.height = 120;
+    canvas.getContext('2d').clearRect(0, 0, 640, 120);
+    $('image-status').textContent = 'Ảnh chưa có trên máy chủ. Cấu hình ANNOTABENCH_IMAGES để xem lớp phủ.';
+  }
+}
+for(const id of ['image','workflow','gt','error-mode'])$(id).onchange=draw;
 let timer=null;
 function timerView(){if(!timer)return;for(const [id,key] of [['annotator','annotator'],['timing-workflow','workflow'],['block','block']]){$(id).value=timer[key];$(id).disabled=true;}const active=timer.active+(timer.running?Date.now()-timer.last:0);$('clock').textContent=`${(active/60000).toFixed(1)} phút hoạt động`;$('pause').textContent=timer.running?'Tạm dừng':'Tiếp tục';localStorage.setItem('annotabench-timer',JSON.stringify(timer));}
 $('start').onclick=()=>{timer={session_id:crypto.randomUUID(),annotator:$('annotator').value,workflow:$('timing-workflow').value,block:$('block').value,start:Date.now(),last:Date.now(),active:0,running:true};$('start').disabled=true;$('pause').disabled=false;$('finish').disabled=false;timerView();};

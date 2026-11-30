@@ -10,7 +10,7 @@ import annotabench.api as api
 
 ROOT = Path(__file__).resolve().parents[1]
 OLD_IDS = "run status comparison metrics bars correction notes class download viewer image workflow gt canvas image-status timer annotator timing-workflow block clock start pause finish timer-status".split()
-NEW_IDS = "speed-summary timeofday-body annotator-timing-body block-timing-body".split()
+NEW_IDS = "speed-summary timeofday-body annotator-timing-body block-timing-body operating-summary time-bars correction-bars download-csv error-mode image-metrics error-legend".split()
 
 
 @pytest.mark.parametrize("path", ["/", "/index.html"])
@@ -22,11 +22,13 @@ def test_dashboard_page_for_a5(path, monkeypatch):
             super().__init__()
             self.ids = []
             self.scripts = []
+            self.attributes = {}
 
         def handle_starttag(self, tag, attrs):
             attrs = dict(attrs)
             if "id" in attrs:
                 self.ids.append(attrs["id"])
+                self.attributes[attrs["id"]] = attrs
             if tag == "script":
                 self.scripts.append(attrs.get("src"))
 
@@ -37,11 +39,16 @@ def test_dashboard_page_for_a5(path, monkeypatch):
     assert set(OLD_IDS + NEW_IDS) <= set(page.ids)
     assert len(page.ids) == len(set(page.ids))
     assert page.scripts == ["/auth.js", "/app.js", "/timer-identity.js"]
+    assert page.attributes["error-mode"]["type"] == "checkbox"
+    assert "checked" not in page.attributes["error-mode"]
+    assert page.attributes["image-metrics"]["role"] == "status"
+    assert "Tải bảng CSV" in response.text
+    assert response.text.index('id="image-status"') < response.text.index('id="image-metrics"')
     assert "Giây người/ảnh" in response.text
     assert "Giây người/hộp" in response.text
 
 
-@pytest.mark.parametrize("scenario", ["full", "legacy", "xss"])
+@pytest.mark.parametrize("scenario", ["full", "legacy", "xss", "csv", "boxes", "operating", "viewer"])
 def test_dashboard_render(scenario):
     result = subprocess.run(
         ["node", "tests/dashboard_check.js", scenario], cwd=ROOT,

@@ -45,6 +45,7 @@ const fixture = {
 };
 const rows = id => nodes[id].children.map(row => row.children.map(cell => cell.textContent));
 const scenario = process.argv[2];
+async function check() {
 if (scenario === 'full') {
   render(fixture);
   assert.deepEqual(rows('metrics')[0].slice(-2), ['90.000', '45.000']);
@@ -53,6 +54,10 @@ if (scenario === 'full') {
   assert.match(nodes['speed-summary'].textContent, /0\.500 phút\/ảnh/);
   assert.match(nodes.correction.textContent, /Correction rate 0\.250 trên 8 hộp AI ban đầu · Addition rate 0\.200 trên 10 hộp cuối/);
   assert.equal(rows('timeofday-body').length, 6);
+  assert.match(nodes['time-bars'].textContent, /Manual3.000 phútAI-assisted2.000 phút/);
+  assert.match(nodes['correction-bars'].textContent, /Xóa12.5%.*Đổi lớp0.0%.*Sửa hộp12.5%.*Thêm20.0%/);
+  assert.equal(nodes['time-bars'].children[0].children[1].children[0].style.width, '100%');
+  assert.equal(nodes['correction-bars'].children[3].children[1].children[0].style.width, '20%');
   assert.deepEqual(rows('timeofday-body')[0], ['daytime', 'Manual', '2', '0.800', '0.750', '0.774', '0.900']);
   assert.deepEqual(rows('annotator-timing-body')[0], ['A1', 'Manual', '3.000', '4.000', '1', 'b1']);
   assert.deepEqual(rows('block-timing-body')[1], ['b2', 'A2', 'AI-assisted', '2.000', '3.000', '2']);
@@ -82,6 +87,11 @@ if (scenario === 'full') {
   fixture.metrics.manual.resources = {}; render(fixture);
   fixture.metrics.manual.resources.human_active_seconds = 0; render(fixture);
   assert.match(nodes['speed-summary'].textContent, /N\/A/);
+  assert.equal(nodes['time-bars'].textContent, 'Chưa có dữ liệu thời gian đo để vẽ biểu đồ.');
+  assert.equal(nodes['correction-bars'].textContent, 'Không có hộp AI ban đầu để vẽ phân bố chỉnh sửa.');
+  fixture.correction = {initial_boxes: 8, final_boxes: 0, added: 0, deleted: null}; render(fixture);
+  assert.match(nodes['correction-bars'].textContent, /XóaN\/A.*ThêmN\/A/);
+  fixture.correction = null; render(fixture);
 } else if (scenario === 'xss') {
   const payload = '<img src=x onerror=alert(1)>';
   fixture.metrics.manual.by_timeofday = {[payload]: {...quality}};
@@ -94,5 +104,86 @@ if (scenario === 'full') {
     walk(nodes[id]);
   }
   assert.doesNotMatch(source, /\.innerHTML\b|\.insertAdjacentHTML\b/);
+} else if (scenario === 'csv') {
+  context.fixture = {...fixture, run_id: 'run,"vi"\r\nnext', data_kind: null};
+  const csv = vm.runInContext('buildSummaryCsv(fixture, "car")', context);
+  assert.ok(csv.startsWith('\ufeffrun_id,data_kind,class_filter,workflow,precision,recall,f1,matched_iou,map_50_95,human_minutes,inference_seconds,human_seconds_per_image,human_seconds_per_box,cost\r\n'));
+  assert.ok(csv.includes('"run,""vi""\r\nnext","N/A","car","manual","0.8"'));
+  for (const workflow of ['manual', 'ai_prelabel', 'ai_assisted']) assert.ok(csv.includes(`,"${workflow}",`));
+  assert.equal(vm.runInContext('buildSummaryCsv({}, "missing")', context).split('\r\n').length, 5);
+  assert.ok(vm.runInContext('buildSummaryCsv({metrics: {manual: {overall: {precision: null}}}}, "overall")', context).includes('"manual","N/A"'));
+  context.saved = null;
+  vm.runInContext('save = (...args) => { saved = args; }; current = fixture;', context);
+  nodes['download-csv'].onclick();
+  assert.equal(context.saved[0], 'benchmark-' + context.fixture.run_id + '.csv');
+  assert.equal(context.saved[2], 'text/csv;charset=utf-8');
+  assert.ok(context.saved[1].startsWith('\ufeff'));
+  context.saved = null; vm.runInContext('current = null;', context);
+  nodes['download-csv'].onclick(); assert.equal(context.saved, null);
+} else if (scenario === 'boxes') {
+  const box = (category_id, bbox = [0, 0, 10, 10]) => ({category_id, bbox});
+  const classify = (gt, pred) => { context.gtBoxes = gt; context.predBoxes = pred; return vm.runInContext('classifyBoxes(gtBoxes, predBoxes)', context); };
+  let result = classify([box(1)], [box(1, [0, 0, 5, 10])]);
+  assert.equal(result.tp.length, 1); assert.equal(result.fp.length, 0); assert.equal(result.fn.length, 0);
+  result = classify([box(1)], [box(2)]);
+  assert.equal(result.tp.length, 0); assert.equal(result.fp.length, 1); assert.equal(result.fn.length, 1);
+  result = classify([box(1)], [box(1), box(1)]);
+  assert.equal(result.tp.length, 1); assert.equal(result.fp.length, 1);
+  result = classify([], []);
+  assert.equal(result.tp.length + result.fp.length + result.fn.length, 0);
+  result = classify([box(1)], [box(1, [0, 0, 4.9, 10])]);
+  assert.equal(result.tp.length, 0);
+  const best = box(1); result = classify([box(1)], [box(1, [0, 0, 6, 10]), best]);
+  assert.equal(result.tp[0], best);
+  result = classify([], [box(1)]); assert.equal(result.fp.length, 1);
+  result = classify([box(1)], []); assert.equal(result.fn.length, 1);
+  context.gtBoxes = [box(1)]; context.predBoxes = [box(1, [0, 0, 6, 10])];
+  assert.equal(vm.runInContext('classifyBoxes(gtBoxes, predBoxes, 0.7).tp.length', context), 0);
+} else if (scenario === 'operating') {
+  fixture.ai_prelabel_operating = {overall: {...quality, precision: .95}};
+  fixture.provenance = {config: {cvat_seed_conf: .4}};
+  render(fixture);
+  assert.match(nodes['operating-summary'].textContent, /0.4.*Precision 0.950.*Recall 0.750.*F1@.50 0.774.*Matched IoU 0.900/);
+  assert.match(nodes['operating-summary'].textContent, /AP.*ngưỡng thấp/);
+  fixture.ai_prelabel_operating = {overall: {precision: null}}; delete fixture.provenance;
+  render(fixture); assert.match(nodes['operating-summary'].textContent, /cvat_seed_conf N\/A · Precision N\/A/);
+  fixture.ai_prelabel_operating = null; render(fixture);
+  assert.equal(nodes['operating-summary'].textContent, 'Chế độ 1 ngưỡng (AI-prelabel dùng chung một snapshot cho AP và CVAT seed).');
+  delete fixture.ai_prelabel_operating; render(fixture);
+  assert.match(nodes['operating-summary'].textContent, /Chế độ 1 ngưỡng/);
+} else if (scenario === 'viewer') {
+  const calls = [];
+  const ctx = {drawImage() {}, clearRect() {}, strokeRect(...args) {calls.push([this.strokeStyle, ...args]);}, fillText(text) {calls.push(text);}, setLineDash(dash) {calls.push(Array.from(dash));}};
+  nodes.canvas.getContext = () => ctx;
+  nodes.run.value = 'run'; nodes.image.value = '7'; nodes.workflow.value = 'manual'; nodes.gt.checked = true;
+  nodes['error-mode'].checked = true;
+  const box = category_id => ({category_id, bbox: [0, 0, 10, 10]});
+  context.fetch = async () => ({ok: true, json: async () => ({image: {width: 100, height: 80}, annotations: {reference: [box(1), box(3)], manual: [box(1), box(2)]}})});
+  context.Image = class {async decode() {}};
+  fixture.metrics.manual.per_image = [{image_id: 99, tp: 99}, {image_id: 7, tp: 4, fp: 2, fn: 2, iou_sum: 3}];
+  render(fixture); await vm.runInContext('draw()', context);
+  assert.equal(nodes['image-metrics'].textContent, 'TP 4 · FP 2 · FN 2 · F1 0.667 · Matched IoU 0.750');
+  assert.ok(calls.some(call => Array.isArray(call) && call[0] === '#16a34a'));
+  assert.ok(calls.some(call => Array.isArray(call) && call[0] === '#dc2626'));
+  assert.ok(calls.some(call => Array.isArray(call) && call[0] === '#d97706'));
+  assert.ok(calls.some(call => JSON.stringify(call) === '[6,4]'));
+  assert.deepEqual(calls.at(-1), []);
+  for (const prefix of ['TP car', 'FP truck', 'FN bus']) assert.ok(calls.includes(prefix));
+  calls.length = 0; nodes['error-mode'].checked = false; await nodes['error-mode'].onchange();
+  for (const color of ['#29dc83', '#44aaff']) assert.ok(calls.some(call => Array.isArray(call) && call[0] === color));
+  delete fixture.metrics.manual.per_image; await vm.runInContext('draw()', context);
+  assert.equal(nodes['image-metrics'].textContent, 'TP N/A · FP N/A · FN N/A · F1 N/A · Matched IoU N/A');
+  fixture.metrics.manual.per_image = [{image_id: 7, tp: 0, fp: 0, fn: 0, iou_sum: 0}];
+  await vm.runInContext('draw()', context);
+  assert.match(nodes['image-metrics'].textContent, /F1 N\/A · Matched IoU N\/A/);
+  fixture.metrics.manual.per_image = [{image_id: 7, tp: 0, fp: 2, fn: 1, iou_sum: 0}];
+  await vm.runInContext('draw()', context);
+  assert.match(nodes['image-metrics'].textContent, /F1 0.000 · Matched IoU N\/A/);
+  nodes.workflow.value = 'ai_assisted'; await nodes.workflow.onchange();
+  assert.match(nodes['image-metrics'].textContent, /TP N\/A/);
+  nodes.workflow.value = 'manual'; nodes.image.value = '99'; await nodes.image.onchange();
+  assert.match(nodes['image-metrics'].textContent, /TP N\/A/);
 } else { throw Error(`Unknown scenario: ${scenario}`); }
 console.log(`dashboard ${scenario} passed`);
+}
+check().catch(error => { console.error(error); process.exitCode = 1; });
