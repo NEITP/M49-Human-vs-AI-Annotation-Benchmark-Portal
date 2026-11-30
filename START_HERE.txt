@@ -1,21 +1,32 @@
-M49 · AnnotaBench · Bộ bàn giao 27/11/2026
+M49 · AnnotaBench · Điểm vào nhanh (cập nhật 30/11/2026)
 
-1. M49_Technical_Proposal_and_MVP.docx — báo cáo thiết kế và trạng thái MVP, 12 trang.
-2. M49_Proposal_and_MVP.pptx — slide thuyết trình có ghi chú, 18 slide.
-3. M49_Inference_Colab_Kaggle.ipynb — notebook inference cloud.
-4. M49_References.md — nguồn tham khảo chính thức và thứ tự đọc.
-5. m49/ — mã nguồn, hướng dẫn và kiểm thử.
+1. Đọc README.md từ thư mục chứa pyproject.toml để xem trạng thái hiện tại.
+   Python 3.10+; Node cần cho kiểm thử JavaScript Timer/Dashboard; Pillow >=13,<14.
+2. Tạo môi trường (PowerShell): python -m venv .venv
+3. Cài và xem demo (một dòng PowerShell):
+   .\.venv\Scripts\python.exe -m pip install -e ".[test]"; if ($LASTEXITCODE -eq 0) { .\.venv\Scripts\python.exe tools/serve.py --demo --port 8000 }
+4. Mở http://127.0.0.1:8000 để xem synthetic_fixture.
+   --demo chỉ loopback, chỉ đọc, tạo fixture cô lập ở artifacts/demo/.
+   Chặn run real, endpoint reference và thao tác ghi; không dùng số demo làm benchmark.
+5. Kiểm thử: .\.venv\Scripts\python.exe -m pytest -q
+   Mốc 30/11: 383 passed, 0 failed, 0 skipped, 1 warning; xem docs/validation.md.
 
-Đọc m49/README.md để chạy. Máy CPU dùng Python 3.10+ hoặc Docker cho portal. Inference thực hiện trên Colab/Kaggle nếu có tài nguyên, notebook có lựa chọn CPU.
+Tài liệu theo vai trò:
+- README.md: năng lực hệ thống, CLI BDD100K/KITTI, Docker và giấy phép.
+- docs/annotator-quickstart.md: AG-02, đăng nhập, block, Timer, review và nộp bài.
+- docs/annotation-guide.md và docs/protocol.md: taxonomy, quy tắc và phương pháp.
+- docs/automation.md: C-02a–f, reference revision/audit, khóa Final và công cụ.
+- docs/validation.md: bằng chứng kỹ thuật và danh sách chưa kiểm chứng thực tế.
+- notebooks/Inference_Colab_Kaggle.ipynb: inference cloud, cần dữ liệu và tài nguyên.
+- docs/references.md: nguồn chính thức, giấy phép dataset và dependency.
 
-Trong thư mục m49, tạo venv rồi chạy
-python -m pip install -e ".[test]"
-python tools/create_fixture.py
-uvicorn annotabench.api:app --host 127.0.0.1 --port 8000
+Bàn giao mới: python tools/build_delivery.py --workspace . --output delivery.zip --include-file START_HERE.txt
+Allowlist và quét bí mật chặn file không an toàn; ZIP có SHA256SUMS.json mới.
+START_HERE.txt được thêm tường minh vào delivery_reports/ vì chưa nằm trong allowlist mặc định.
+SHA256SUMS.json ở gốc repo chỉ là bản chụp lịch sử đợt đầu 27/11/2026.
+Word/PPT bàn giao cũ và docs/pytest-result.txt (17 test ban đầu) giữ làm lịch sử.
 
-Mở http://127.0.0.1:8000 và chọn run synthetic_fixture để kiểm tra phần mềm.
-Chạy pytest -q để kiểm tra evaluator và API.
-
-17/17 kiểm thử CPU đã thành công trong môi trường bàn giao. Cú pháp Python, JavaScript và notebook đã kiểm tra. Bộ fixture là dữ liệu tổng hợp để kiểm thử. Benchmark thật chờ dataset, reference audit, lượt inference cloud và phiên gán nhãn người. Colab đã mở nhưng yêu cầu đăng nhập Google. CVAT round-trip UI và giao diện browser máy nhóm cần xác minh trong pilot.
-
-Thiết kế dùng giao diện buildless và run JSON thay cho React/Recharts/SQLite ở đề xuất ban đầu để giảm phụ thuộc. Bốn lớp và cỡ mẫu là lựa chọn thiết kế. Đối chiếu CSV gốc về yêu cầu BDD100K/KITTI trước khi khóa scope với giảng viên.
+Đã kiểm chứng phần mềm và CVAT sandbox cô lập (sai số 0.0 px), chưa thu benchmark người.
+Cần kiểm chứng máy khách Tailscale khác mạng, audit thật của A5, phiên Pilot/Final,
+KITTI thật, trình duyệt/Excel thực tế, docker build và GitHub Actions từ xa.
+Không đưa reference cho annotator; không coi nhãn AI là công người hoặc tự ký audit.
