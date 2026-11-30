@@ -35,6 +35,7 @@ def prepare(labels_path, image_root, output, pilot_count=12, final_count=48, see
     if len(selected) != pilot_count + final_count:
         raise ValueError("Not enough readable images for requested splits")
     for split, records in [("pilot", selected[:pilot_count]), ("final", selected[pilot_count:])]:
+        skipped_crowd = 0
         data = dict(info=dict(dataset="BDD100K", split=split, seed=seed, status="reference_requires_audit", category_aliases={"person":"pedestrian"}),
                     images=[], annotations=[], categories=[dict(id=i, name=n) for i, n in enumerate(CLASSES, 1)])
         for index, record in enumerate(records, 1):
@@ -44,6 +45,9 @@ def prepare(labels_path, image_root, output, pilot_count=12, final_count=48, see
             data["images"].append(dict(id=index, file_name=record["name"], width=width, height=height,
                                        sha256=file_hash(path), attributes=record.get("attributes", {})))
             for label in record.get("labels", []):
+                if bool(label.get("attributes", {}).get("crowd")) or bool(label.get("iscrowd", 0)):
+                    skipped_crowd += 1
+                    continue
                 category = {"person":"pedestrian"}.get(label["category"],label["category"])
                 if category not in CLASSES or "box2d" not in label:
                     continue
@@ -52,6 +56,7 @@ def prepare(labels_path, image_root, output, pilot_count=12, final_count=48, see
                 data["annotations"].append(dict(id=len(data["annotations"])+1, image_id=index,
                     category_id=CLASSES.index(category)+1, bbox=[x1,y1,x2-x1,y2-y1],
                     area=(x2-x1)*(y2-y1), iscrowd=0, attributes=label.get("attributes", {})))
+        data["info"]["conversion_stats"] = dict(skipped_crowd_boxes=skipped_crowd)
         validate(data)
         write_json(Path(output) / f"{split}.reference.json", data)
 

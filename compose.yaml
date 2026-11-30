@@ -4,7 +4,12 @@ services:
     ports:
       - "127.0.0.1:8000:8000"
     volumes:
-      - ./artifacts:/app/artifacts:ro
+      # Writable for timing, audit and final-lock; add :ro for read-only results viewing.
+      - ./artifacts:/app/artifacts
+      - ./configs:/app/configs:ro
+      - ./docs:/app/docs:ro
     environment:
+      ANNOTABENCH_WORKSPACE: /app
+      ANNOTABENCH_AUTOMATION: /app/artifacts/automation
       ANNOTABENCH_RUNS: /app/artifacts/runs
       ANNOTABENCH_IMAGES: /app/artifacts/images
