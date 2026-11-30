@@ -1,4 +1,6 @@
-"""Offline COCO export, submission locks and F-03 geometry regressions."""
+"""Bảo vệ xuất COCO ngoại tuyến, khóa bài nộp và hồi quy hình học F-03.
+
+Offline COCO export, submission locks and F-03 geometry regressions."""
 
 from copy import deepcopy
 import io
@@ -13,6 +15,7 @@ from annotabench.data import CLASSES, digest, file_hash, import_coco, read_json,
 from annotabench.pipeline import evaluate_run
 
 
+# Tạo manifest nhỏ có thứ tự ID khác thứ tự số để kiểm tra ánh xạ.
 def reference_data():
     return dict(
         images=[dict(id=i, file_name=f"frame_{i}.jpg", width=100, height=80) for i in (7, 3)],
@@ -21,6 +24,7 @@ def reference_data():
     )
 
 
+# Đảo bảng và dùng ID phía máy chủ để buộc luồng import chuẩn hóa lại.
 def coco_export(images):
     # Deliberately reverse both tables and use unrelated server-assigned IDs.
     categories = [dict(id=10 + i, name=name) for i, name in enumerate(CLASSES)]
@@ -31,6 +35,7 @@ def coco_export(images):
     return dict(images=exported_images, categories=categories[::-1], annotations=annotations)
 
 
+# CVAT giả nghiêm ngặt: yêu cầu ngoài dự kiến phải thất bại tại chỗ.
 class FakeCVAT:
     """Strict fake: unexpected requests fail instead of reaching any service."""
 
@@ -88,6 +93,7 @@ class FakeCVAT:
         return [call for call in self.calls if call[0] == 'POST']
 
 
+# Dựng kế hoạch và dữ liệu xuất cô lập cho các kịch bản khóa thu bài.
 @pytest.fixture
 def collection(tmp_path):
     reference = reference_data()
@@ -104,6 +110,7 @@ def collection(tmp_path):
     return client, reference, plan, state, tmp_path / 'submissions'
 
 
+# Thu ZIP, chụp sớm và khóa lặp lại phải giữ nguyên bài đã thu.
 def test_collect_full_zip_and_early_snapshot_then_idempotent_lock(collection):
     client, reference, plan, _, output = collection
     client.completed.remove(2)
@@ -153,6 +160,7 @@ def test_collect_full_zip_and_early_snapshot_then_idempotent_lock(collection):
     assert {p.name: p.read_bytes() for p in output.iterdir() if p.is_file()} == originals
 
 
+# Phát hiện sửa nhãn giữa lúc xuất và sau khóa, tránh chấp nhận bài thay đổi.
 def test_edit_during_export_never_creates_lock(collection):
     collection[0].edit_on_download = 1
     with pytest.raises(ValueError, match='edited during export'):
@@ -195,6 +203,7 @@ def test_experiment_binding_change_after_lock(collection):
         collect(*collection)
 
 
+# Dữ liệu thu kiểu cũ chỉ hợp lệ khi khớp bản reference lưu trữ.
 @pytest.mark.parametrize('archive_case', ['matching', 'missing', 'corrupt', 'different_manifest'])
 def test_legacy_collection_requires_matching_reference_archive(collection, archive_case):
     collect(*collection)
@@ -228,6 +237,7 @@ def test_export_without_download_url(collection):
     assert not (collection[-1] / 'collection.json').exists()
 
 
+# Kiểm tra cấu trúc gói xuất và bảo toàn đầy đủ ảnh của task.
 @pytest.mark.parametrize('members', [[], ['annotations/instances_default.json', 'annotations/instances_other.json']])
 def test_export_requires_exactly_one_coco_member(collection, members):
     collection[0].members = members
@@ -248,6 +258,7 @@ def test_export_must_preserve_task_images(collection, change):
     assert not (collection[-1] / 'collection.json').exists()
 
 
+# Ảnh không có bbox vẫn phải đi qua thu bài và đánh giá.
 @pytest.mark.parametrize('empty_workflows', [('manual',), ('ai_assisted',), ('manual', 'ai_assisted')])
 def test_zero_bbox_images_survive_collect_validate_and_evaluate(collection, empty_workflows, tmp_path):
     client, reference, plan, _, output = collection
@@ -274,6 +285,7 @@ def test_zero_bbox_images_survive_collect_validate_and_evaluate(collection, empt
         assert len(result['metrics'][workflow]['per_image']) == len(reference['images'])
 
 
+# Đối chiếu import với validate ở biên ảnh, hình học lỗi và cờ crowd/ignore.
 @pytest.mark.parametrize('bbox', [[0, 0, 100, 80], [90, 70, 10, 10], [90, 70, 10.0005, 10.0005]])
 def test_f03_accepted_boundaries_survive_import_and_validate(bbox):
     reference = reference_data()
@@ -315,6 +327,7 @@ def test_crowd_and_ignore_are_rejected_by_import_and_validate(flag):
         validate(invalid, reference)
 
 
+# Không cho manifest, taxonomy hoặc tên ảnh trùng làm sai ánh xạ export.
 @pytest.mark.parametrize('change,message', [
     ('width', 'Image dimensions changed'), ('height', 'Image dimensions changed'),
     ('duplicate', 'Unexpected or duplicate export image'),

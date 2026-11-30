@@ -1,4 +1,5 @@
 """Deterministic synthetic geometry, never experimental evidence."""
+# Tạo hình học tổng hợp mặc định trong artifacts/demo/ tách khỏi dữ liệu thật; không dùng làm bằng chứng thí nghiệm.
 import argparse
 import csv
 from copy import deepcopy
@@ -13,6 +14,7 @@ from annotabench.data import CLASSES, digest
 from annotabench.pipeline import evaluate_run, filter_predictions, read_timings, timing_breakdown
 
 
+# Kiểm tra marker và mọi đích ghi trước khi tạo fixture, từ chối ghi đè nội dung khác.
 def create_fixture(output_root="artifacts/demo"):
     """Create an isolated preview; refuse to overwrite differing existing files."""
     root = Path(output_root)
@@ -91,6 +93,7 @@ def create_fixture(output_root="artifacts/demo"):
         timing_details=timing_breakdown(root / "fixture/timings.csv"), prelabel_seed=seed)
 
 
+# Đọc tham số CLI và thực hiện các bước của công cụ, giữ nguyên thông báo và mã thoát.
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output-root", default="artifacts/demo")

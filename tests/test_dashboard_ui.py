@@ -1,3 +1,5 @@
+"""Bảo vệ cấu trúc trang dashboard cho A5 và các kịch bản hiển thị trong Node VM."""
+
 from html.parser import HTMLParser
 from pathlib import Path
 import subprocess
@@ -13,6 +15,7 @@ OLD_IDS = "run status comparison metrics bars correction notes class download vi
 NEW_IDS = "speed-summary timeofday-body annotator-timing-body block-timing-body operating-summary time-bars correction-bars download-csv error-mode image-metrics error-legend".split()
 
 
+# Phân tích HTML để kiểm tra ID duy nhất, thứ tự script và điều khiển cần thiết.
 @pytest.mark.parametrize("path", ["/", "/index.html"])
 def test_dashboard_page_for_a5(path, monkeypatch):
     monkeypatch.setattr(api, "identity_for_request", lambda request: dict(role="A5", id=5, username="fixture_A5"))
@@ -48,6 +51,7 @@ def test_dashboard_page_for_a5(path, monkeypatch):
     assert "Giây người/hộp" in response.text
 
 
+# Chạy từng kịch bản VM để kiểm tra render, xuất CSV và lớp phủ lỗi hộp.
 @pytest.mark.parametrize("scenario", ["full", "legacy", "xss", "csv", "boxes", "operating", "viewer"])
 def test_dashboard_render(scenario):
     result = subprocess.run(

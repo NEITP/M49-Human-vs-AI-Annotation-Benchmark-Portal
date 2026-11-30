@@ -1,4 +1,5 @@
 """Allowlisted offline delivery packaging with fail-closed secret checks."""
+# Đóng gói theo allowlist và quét bí mật trước khi ghi ZIP; đầu vào không an toàn bị từ chối.
 import argparse
 import hashlib
 import json
@@ -22,12 +23,14 @@ PATTERNS = (
 )
 
 
+# Chặn tên tệp bí mật và dạng khóa riêng trước khi đọc nội dung.
 def _check_name(rel_path):
     for part in Path(rel_path).parts:
         if part.lower() in FORBIDDEN or Path(part).suffix.lower() in (".pem", ".key"):
             raise ValueError(f"Forbidden filename: {rel_path}")
 
 
+# Quét cả UTF-16 và đường dẫn escape; ngoại lệ fixture chỉ hiệu lực khi hash toàn nguồn khớp.
 def scan_forbidden_content(rel_path, content_bytes):
     """Reject actual sensitive literals, including in source; regex syntax is not a literal."""
     _check_name(rel_path)
@@ -50,11 +53,13 @@ def scan_forbidden_content(rel_path, content_bytes):
             raise ValueError(f"Forbidden content in {rel_path}: {reason}")
 
 
+# Chặn symlink tại tệp và thư mục cha để tránh đọc ngoài nguồn dự kiến.
 def _no_links(path):
     if path.is_symlink() or any(p.is_symlink() for p in path.parents):
         raise ValueError("Symlink sources are not permitted")
 
 
+# Duyệt thư mục đã chọn, bỏ cây loại trừ và chỉ nhận file thường.
 def _walk(path):
     """Walk only selected directories; never recurse into excluded trees."""
     _no_links(path)
@@ -71,6 +76,7 @@ def _walk(path):
             raise ValueError("Non-regular source is not permitted")
 
 
+# Chọn theo allowlist, quét và giữ đúng byte đã quét trước khi nén; thay output qua ZIP tạm sau thành công.
 def build_delivery_zip(workspace, output, include_runs=(), include_files=()):
     root = Path(workspace).resolve()
     output = Path(output).absolute()
@@ -145,6 +151,7 @@ def build_delivery_zip(workspace, output, include_runs=(), include_files=()):
     return dict(output=str(output), file_count=len(contents), sha256sums_count=len(checksums))
 
 
+# Đọc tham số CLI và thực hiện các bước của công cụ, giữ nguyên thông báo và mã thoát.
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--workspace", default=".")

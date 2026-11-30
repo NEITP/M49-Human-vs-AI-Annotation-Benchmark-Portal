@@ -1,8 +1,11 @@
+// Theo dõi Pilot/Final với liên kết task, timer, form audit và form khóa cấu hình.
 const names = {manual:'Manual', ai_assisted:'AI-assisted'};
 const states = {not_started:'Chưa bắt đầu', waiting_for_pilot_lock:'Chờ duyệt pilot và khóa cấu hình', cvat_tasks_ready:'Đã chuẩn bị task', waiting_for_human_submissions:'Đang chờ bài gán nhãn', waiting_for_reference_audit:'Chờ audit tham chiếu', waiting_for_measured_timings:'Chờ CSV thời gian', evaluated:'Đã đánh giá', inference_ready:'Đã chạy AI'};
 let previous = '';
 const drafts = new Map();
+// Tạo node bằng textContent để các giá trị được hiển thị an toàn như văn bản.
 function element(tag, text) {const node=document.createElement(tag);if(text)node.textContent=text;return node;}
+// Form audit gắn hash reference; form khóa Final xác nhận quyết định pilot, giữ bản nháp theo endpoint và hash.
 function confirmation(section, endpoint, audit, referenceHash) {
   const draftKey=endpoint+':'+(referenceHash||'');const draft=drafts.get(draftKey)||{};
   const form=element('form');
@@ -17,6 +20,7 @@ function confirmation(section, endpoint, audit, referenceHash) {
   form.onsubmit=async event=>{event.preventDefault();submit.disabled=true;try{const response=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({reviewer:reviewer.value,notes:notes.value,confirmed:checkbox.checked,reference_sha256:referenceHash})});const result=await response.json();if(!response.ok)throw Error(result.detail||response.status);status.textContent='Đã ghi nhận. Pipeline sẽ tự tiếp tục ở lượt kiểm tra kế tiếp.';}catch(e){status.textContent=e.message;submit.disabled=false;}};
   section.append(form);
 }
+// Chỉ dựng lại khi trạng thái đổi; hiển thị sức khỏe watcher, block thiếu timing và cổng xác nhận.
 async function load() {
   try {
     const response=await fetch('/automation/status');if(!response.ok)throw Error(response.status);
@@ -45,4 +49,5 @@ async function load() {
     }
   } catch(e){document.getElementById('content').textContent='Không tải được trạng thái: '+e.message;}
 }
+// Tải ngay rồi polling mỗi 30 giây để theo dõi tiến trình.
 load();setInterval(load,30000);

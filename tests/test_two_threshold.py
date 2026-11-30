@@ -1,4 +1,6 @@
-"""Synthetic coverage for immutable full and operating prelabel snapshots."""
+"""Bảo vệ snapshot AI đầy đủ cho AP và snapshot seed theo ngưỡng vận hành.
+
+Synthetic coverage for immutable full and operating prelabel snapshots."""
 from copy import deepcopy
 import csv
 import sys
@@ -13,6 +15,7 @@ from test_c02f_final_lock import workspace
 from test_c02e_collect import FakeCVAT as ExportCVAT
 
 
+# Dựng hai mức confidence để phân biệt bộ đầy đủ với bộ seed đã lọc.
 @pytest.fixture
 def snapshots():
     reference, assignment = sample()
@@ -24,6 +27,7 @@ def snapshots():
     return reference, full, assignment
 
 
+# Lọc phải tạo bản sao độc lập và giữ ảnh kể cả khi không còn hộp.
 def test_filter_copy_and_empty_images(snapshots):
     reference, full, _ = snapshots
     original = deepcopy(full)
@@ -46,6 +50,7 @@ def test_filter_invalid_threshold(snapshots, value):
         pipeline.filter_predictions(snapshots[1], snapshots[0], value)
 
 
+# Validate cả trước và sau lọc để không che giấu dữ liệu lỗi.
 def test_filter_validates_input_and_output(snapshots, monkeypatch):
     reference, full, _ = snapshots
     calls = []
@@ -61,6 +66,7 @@ def test_filter_validates_input_and_output(snapshots, monkeypatch):
         pipeline.filter_predictions(full, reference, .3)
 
 
+# Đối chiếu miền giá trị của ngưỡng seed với ngưỡng suy luận.
 @pytest.mark.parametrize('settings,expected', [({}, None), ({'cvat_seed_conf': None}, None),
     ({'conf': .05, 'cvat_seed_conf': .05}, .05), ({'conf': .05, 'cvat_seed_conf': .3}, .3),
     ({'cvat_seed_conf': 1}, 1.)])
@@ -74,6 +80,7 @@ def test_seed_conf_invalid(value):
         automation.validate_seed_conf(dict(conf=.05, cvat_seed_conf=value))
 
 
+# Chỉ suy luận một lần rồi lọc seed, giữ cache đầy đủ không thay đổi.
 def test_infer_once_filters_settings_and_preserves_cache(tmp_path, snapshots, monkeypatch):
     reference, full, _ = snapshots
     weights = tmp_path / 'weights.pt'
@@ -95,6 +102,7 @@ def test_infer_once_filters_settings_and_preserves_cache(tmp_path, snapshots, mo
         automation.infer_once(reference, dict(settings, cvat_seed_conf=.01), output, tmp_path, weights)
 
 
+# Đồng bộ và thu bài phải ràng buộc đúng snapshot seed đã sử dụng.
 @pytest.mark.parametrize('settings', [{}, {'cvat_seed_conf': None}, {'conf': .05, 'cvat_seed_conf': .3}])
 def test_sync_collect_binding(tmp_path, snapshots, settings):
     reference, full, assignment = snapshots
@@ -123,6 +131,7 @@ def test_sync_collect_binding(tmp_path, snapshots, settings):
             automation.collect(client, reference, plan, state, tmp_path / 'submissions')
 
 
+# Tách AP đầy đủ khỏi chỉ số vận hành và giữ tương thích chế độ một ngưỡng.
 def test_evaluate_full_ap_operating_and_legacy_identity(tmp_path, snapshots):
     reference, full, _ = snapshots
     reference = deepcopy(reference)
@@ -163,6 +172,7 @@ def test_final_lock_rejects_invalid_seed(workspace, value):
         automation.verify_final_lock(base / 'missing.json', config, reference, base / 'artifacts/data/assignments.json')
 
 
+# Khóa Final phải đóng băng cả cấu hình ngưỡng seed.
 def test_final_lock_freezes_seed(workspace):
     base, reference, client = workspace
     path = base / 'configs/automation.json'
@@ -197,6 +207,7 @@ def test_cli_evaluate_seed(tmp_path, snapshots, monkeypatch):
     assert result['correction']['baseline'] == 'cvat_seed_snapshot'
 
 
+# Kiểm tra luồng Final xuyên suốt với hai snapshot có vai trò riêng.
 @pytest.mark.parametrize('mode', ['absent', 'null', 'dual'])
 def test_main_final_infers_once_seeds_collects_and_evaluates(workspace, snapshots, monkeypatch, mode):
     """Run the real orchestration and evaluator against offline model/CVAT fakes."""

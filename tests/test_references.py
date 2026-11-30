@@ -1,3 +1,5 @@
+"""Bảo vệ revision tham chiếu, audit theo hash và khả năng giữ nguyên bài người."""
+
 from copy import deepcopy
 from pathlib import Path
 from fastapi.testclient import TestClient
@@ -8,6 +10,7 @@ from annotabench.automation import task_plan, migrate_state, synchronize, collec
 from test_automation import sample, FakeCVAT
 
 
+# Revision nhãn giữ task và snapshot AI nhưng phải yêu cầu audit đúng hash mới.
 def test_reference_revision_preserves_tasks_and_ai_and_requires_new_audit(tmp_path, monkeypatch):
     import annotabench.api as api
     monkeypatch.setattr(api, "AUTOMATION", tmp_path / "automation")
@@ -41,6 +44,7 @@ def test_reference_revision_preserves_tasks_and_ai_and_requires_new_audit(tmp_pa
     assert read_json(folder / "references" / f"{digest(ref)}.audit.json") == original_audit
 
 
+# Di trú trạng thái cũ phải giữ tên task và bản sao lưu.
 def test_legacy_migration_keeps_task_name_and_backup(tmp_path):
     ref, assignment = sample()
     spec = task_plan(ref, assignment, "pilot")[0]
@@ -59,6 +63,7 @@ def test_legacy_migration_keeps_task_name_and_backup(tmp_path):
         synchronize(client,changed,ref,[spec],path,tmp_path)
 
 
+# Đổi tập ảnh không được xem như revision nhãn cùng thí nghiệm.
 def test_revision_rejects_changed_manifest(tmp_path):
     ref, _ = sample()
     write_json(tmp_path/"current.json",ref)
@@ -69,6 +74,7 @@ def test_revision_rejects_changed_manifest(tmp_path):
     assert read_json(tmp_path/"current.json")==ref
 
 
+# Cache thu bài được giữ qua revision, còn dữ liệu bị sửa phải bị phát hiện.
 def test_cached_collection_survives_reference_revision_but_rejects_tampering(tmp_path):
     ref, assignment=sample();plan=task_plan(ref,assignment,"pilot")[:1]
     spec=plan[0]
@@ -86,6 +92,7 @@ def test_cached_collection_survives_reference_revision_but_rejects_tampering(tmp
         collect(client,revised,plan,dict(tasks={spec['key']:dict(id=7)}),output)
 
 
+# Quay lại phiên bản cũ phải dùng audit của phiên bản và ghi lịch sử kích hoạt.
 def test_audited_revert_uses_version_audit_and_records_each_activation(tmp_path):
     from annotabench.references import current_audit
     ref,_=sample();new=deepcopy(ref)
@@ -101,6 +108,7 @@ def test_audited_revert_uses_version_audit_and_records_each_activation(tmp_path)
     assert len(list((tmp_path/'references/revisions').glob('*.json')))==4
 
 
+# Khóa Final đòi reference hiện hành đã audit và đã được dùng đánh giá.
 def test_final_lock_requires_current_audited_evaluated_reference(tmp_path,monkeypatch):
     import annotabench.api as api
     monkeypatch.setattr(api,'AUTOMATION',tmp_path/'artifacts/automation')
@@ -123,6 +131,7 @@ def test_final_lock_requires_current_audited_evaluated_reference(tmp_path,monkey
     assert client.post('/automation/final-lock',json=payload).status_code==200
 
 
+# Binding kiểu cũ phải đối chiếu được reference gốc đã lưu trữ.
 def test_legacy_collection_with_binding_requires_archived_original(tmp_path):
     from annotabench.references import archive_reference
     from annotabench.automation import experiment_binding

@@ -1,3 +1,4 @@
+"""Chạy portal; --demo dùng dữ liệu tổng hợp riêng và chỉ cho phép host loopback."""
 import os
 import argparse
 import sys
@@ -6,6 +7,7 @@ from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"src"))
 import uvicorn
 
+# Chặn --demo ngoài loopback và trỏ preview về thư mục fixture cô lập.
 def configure_demo_env(host, demo_dir):
     """Prepare an isolated synthetic preview, bound only to loopback."""
     if host not in ("127.0.0.1", "::1", "localhost"):
@@ -21,6 +23,7 @@ def configure_demo_env(host, demo_dir):
                 ANNOTABENCH_IMAGES=str(root / "images"), ANNOTABENCH_AUTOMATION=str(root / "automation"))
 
 
+# Đọc tham số CLI và thực hiện các bước của công cụ, giữ nguyên thông báo và mã thoát.
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--host", default="127.0.0.1")

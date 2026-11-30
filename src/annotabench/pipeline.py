@@ -1,3 +1,4 @@
+"""Chuẩn bị dữ liệu, phân công, suy luận và lưu kết quả đánh giá có provenance."""
 import csv
 from copy import deepcopy
 import importlib.metadata
@@ -16,6 +17,7 @@ from .data import CLASSES, WORKFLOWS, digest, file_hash, read_json, validate, wr
 from .evaluation import coco_ap, correction, paired_bootstrap, quality
 
 
+# Chuyển BDD100K, lấy mẫu luân phiên timeofday có seed; tham chiếu vẫn cần người audit.
 def prepare(labels_path, image_root, output, pilot_count=12, final_count=48, seed=17):
     """Convert original BDD detection JSON. Sample round-robin across time-of-day."""
     records = read_json(labels_path)
@@ -45,6 +47,7 @@ def prepare(labels_path, image_root, output, pilot_count=12, final_count=48, see
             data["images"].append(dict(id=index, file_name=record["name"], width=width, height=height,
                                        sha256=file_hash(path), attributes=record.get("attributes", {})))
             for label in record.get("labels", []):
+                # L8: loại crowd trước khi tạo annotation, không xóa cờ rồi coi như hộp thường.
                 if bool(label.get("attributes", {}).get("crowd")) or bool(label.get("iscrowd", 0)):
                     skipped_crowd += 1
                     continue
@@ -61,6 +64,7 @@ def prepare(labels_path, image_root, output, pilot_count=12, final_count=48, see
         write_json(Path(output) / f"{split}.reference.json", data)
 
 
+# Chuyển KITTI 2D: van_policy quyết định ánh xạ Van; loại Tram, không đổi thành bus.
 def prepare_kitti(labels_dir, image_root, output, pilot_count=12, final_count=48,
                   seed=17, van_policy="exclude", skip_dontcare_images=False):
     """Convert KITTI 2D labels to audited-later, four-category reference splits.
@@ -121,6 +125,7 @@ def prepare_kitti(labels_dir, image_root, output, pilot_count=12, final_count=48
             except ValueError as error:
                 raise ValueError(f"Invalid KITTI label {label_path.name}:{line_number}: {error}") from error
             if raw_type == "DontCare":
+                # Chỉ thống kê vùng DontCare, không mã hóa ignore; dự đoán tại đây có thể thành FP.
                 dontcare_count += 1
                 continue
             category = aliases.get(raw_type)
@@ -133,6 +138,7 @@ def prepare_kitti(labels_dir, image_root, output, pilot_count=12, final_count=48
                 bbox=[cx1, cy1, cw, ch], area=cw * ch, iscrowd=0,
                 attributes=dict(kitti_type=raw_type, truncated=truncated,
                                 occluded=occluded, clipped=was_clipped)))
+        # Tùy chọn loại cả ảnh DontCare trước lấy mẫu; bộ đếm ảnh bỏ qua thuộc toàn nguồn đọc được.
         if skip_dontcare_images and dontcare_count:
             skipped_dontcare_images += 1
             continue
@@ -175,6 +181,7 @@ def prepare_kitti(labels_dir, image_root, output, pilot_count=12, final_count=48
     return outputs
 
 
+# Chia đều qua 12 cặp có thứ tự; hai người khác nhau làm manual và assisted cho mỗi ảnh.
 def assignments(reference, output, seed=17):
     """Complete ordered-pair blocks, ensuring each image is seen once per person."""
     images = reference["images"][:]
@@ -187,9 +194,11 @@ def assignments(reference, output, seed=17):
     for index, image in enumerate(images):
         manual, assisted = pairs[index % 12]
         rows.append(dict(image_id=image["id"], file_name=image["file_name"], manual=f"A{manual}", ai_assisted=f"A{assisted}"))
+    # block_order đối trọng: A1/A3 manual trước, A2/A4 assisted trước để giảm ảnh hưởng thứ tự.
     write_json(output, dict(seed=seed, assignments=rows, block_order={f"A{i}": (["manual","ai_assisted"] if i % 2 else ["ai_assisted","manual"]) for i in range(1,5)}))
 
 
+# Suy luận YOLO theo ảnh; lưu hash checkpoint/manifest và timing, loại warm-up khỏi timed pass.
 def infer(reference, image_root, weights, output, conf=0.05, nms_iou=0.7, imgsz=640, device="cpu", seed=17):
     import torch
     from ultralytics import YOLO
@@ -229,10 +238,12 @@ def infer(reference, image_root, weights, output, conf=0.05, nms_iou=0.7, imgsz=
         predictions_sha256=digest(result), timings=timings, inference_seconds=sum(t["elapsed_seconds"] for t in timings)))
 
 
+# Trả tổng active time từ bảng phiên đã được timing_breakdown kiểm tra.
 def read_timings(path):
     return timing_breakdown(path)["totals"]
 
 
+# Tổng hợp active/wall time theo workflow, người và block; từ chối phiên trùng/thời lượng sai.
 def timing_breakdown(path):
     """Aggregate validated human timing sessions with optional participant/block IDs."""
     totals = {name:0.0 for name in WORKFLOWS}
@@ -276,6 +287,7 @@ def timing_breakdown(path):
                 by_annotator=dict(sorted(by_annotator.items())), by_block=dict(sorted(by_block.items())))
 
 
+# Tạo bản sao seed tại cvat_seed_conf; giữ bộ confidence thấp cho AP trong chế độ hai ngưỡng.
 def filter_predictions(prediction, reference, min_conf):
     """Derive an operating snapshot without changing the full AP input."""
     if (isinstance(min_conf, bool) or not isinstance(min_conf, (int, float))
@@ -291,6 +303,7 @@ def filter_predictions(prediction, reference, min_conf):
     return filtered
 
 
+# Đánh giá riêng AI có score; không tuyên bố so sánh ba workflow hay công người.
 def evaluate_prelabel(reference, prediction, output_path, config, inference_metadata=None, seed_conf=None):
     """Evaluate scored AI output alone; this is not a three-workflow Portal run."""
     validate(reference)
@@ -345,6 +358,7 @@ def evaluate_prelabel(reference, prediction, output_path, config, inference_meta
     return result
 
 
+# Kiểm tra đủ ba workflow, tính chất lượng/sửa nhãn/chi phí và lưu run theo hash đầu vào.
 def evaluate_run(reference, predictions, output_root, config, timings=None, inference_metadata=None, timing_details=None, prelabel_seed=None):
     if timings is not None and timing_details is not None and timing_details.get("totals") != timings:
         raise ValueError("Timing breakdown totals do not match timings")
@@ -373,6 +387,7 @@ def evaluate_run(reference, predictions, output_root, config, timings=None, infe
         raise ValueError("Inference metadata does not match the prelabel snapshot")
     if inference_metadata and not 0 <= inference_metadata["inference_seconds"] < float("inf"):
         raise ValueError("Invalid inference duration")
+    # Hash mã nguồn gồm cả comment/docstring: bổ sung tài liệu cũng làm đổi provenance và run ID mới.
     source_hash = digest({path.name:file_hash(path) for path in Path(__file__).parent.glob("*.py")})
     environment = {name:importlib.metadata.version(name) for name in ["numpy","scipy","pycocotools"]}
     identity = dict(reference=digest(reference), predictions={k:digest(v) for k,v in predictions.items()},

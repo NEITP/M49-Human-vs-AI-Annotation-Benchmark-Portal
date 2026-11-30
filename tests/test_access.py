@@ -1,3 +1,5 @@
+"""Bảo vệ đăng nhập, phân quyền theo vai và danh tính của phiên trên portal."""
+
 import json
 import pytest
 from fastapi.testclient import TestClient
@@ -6,6 +8,7 @@ from annotabench import access
 import annotabench.api as api
 
 
+# Dựng người dùng và phản hồi CVAT giả trong thư mục tạm, không gọi dịch vụ thật.
 @pytest.fixture
 def enrolled(tmp_path, monkeypatch):
     path=tmp_path/'access.json'
@@ -24,12 +27,14 @@ def enrolled(tmp_path, monkeypatch):
     return TestClient(api.app)
 
 
+# Đăng nhập qua API để các kịch bản sau dùng phiên và CSRF hợp lệ.
 def signin(client,username='alice'):
     response=client.post('/auth/login',json=dict(username=username,password='correct'))
     assert response.status_code==200
     return {'X-M49-CSRF':response.json()['csrf']}
 
 
+# Kiểm tra từ chối truy cập khi chưa xác thực hoặc thông tin đăng nhập sai.
 def test_anonymous_and_invalid_login_fail_closed(enrolled):
     assert enrolled.get('/runs').status_code==401
     assert enrolled.get('/automation/status').status_code==401
@@ -43,6 +48,7 @@ def test_worker_cannot_access_reference_or_manager_pages(enrolled,path):
     assert enrolled.get(path).status_code==403
 
 
+# Giới hạn task và timing theo đúng danh tính của người đang đăng nhập.
 def test_worker_only_sees_own_tasks_and_cannot_impersonate(enrolled):
     folder=api.AUTOMATION/'pilot'
     write_json(folder/'state.json',dict(tasks={'one':dict(id=1,annotator='A1',workflow='manual',block='pilot_A1_manual'), 'two':dict(id=2,annotator='A2',workflow='ai_assisted',block='pilot_A2_ai_assisted')}))
@@ -59,6 +65,7 @@ def test_worker_only_sees_own_tasks_and_cannot_impersonate(enrolled):
     assert enrolled.post('/automation/timings',json=timing,headers=headers).status_code==403
 
 
+# Bảo vệ vòng đời phiên và yêu cầu ghi có kiểm tra CSRF.
 def test_session_csrf_logout_and_revocation(enrolled,tmp_path):
     headers=signin(enrolled)
     assert enrolled.cookies.get('m49_session')
@@ -95,6 +102,7 @@ def test_worker_timer_html_loads_identity_guard_after_timer_and_starts_locked(en
         assert enrolled.get(script).status_code==200
 
 
+# Reference và audit phải dùng quyền quản lý cùng danh tính đã xác thực.
 def test_reference_and_audit_require_manager_and_record_authenticated_identity(enrolled):
     from test_automation import sample
     from annotabench.data import digest,read_json

@@ -1,5 +1,0 @@
-{
-  "name": "annotabench-local-preview",
-  "private": true,
-  "scripts": {"dev": "python tools/serve.py"}
-}

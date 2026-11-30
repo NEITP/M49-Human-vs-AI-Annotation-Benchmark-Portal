@@ -1,4 +1,5 @@
 """Poll CVAT, resume export/evaluation, and stop cleanly using a STOP file."""
+# Theo dõi split, đợi khóa Final, dùng khóa OS chống chạy trùng và xoay log trước lượt xử lý.
 import argparse
 from datetime import datetime, timezone
 import json
@@ -12,12 +13,14 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 from annotabench.automation import atomic_json
 
+# Chuyển log vượt ngưỡng sang bản .1 trước lượt ghi tiếp theo, ngưỡng mặc định 2 MiB.
 def rotate_log(path, max_bytes=2 * 1024 * 1024):
     path = Path(path)
     if path.is_file() and path.stat().st_size > max_bytes:
         path.replace(path.with_suffix(path.suffix + ".1"))
 
 
+# Đọc tham số CLI và thực hiện các bước của công cụ, giữ nguyên thông báo và mã thoát.
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--split", choices=["pilot", "final"], default="pilot")
@@ -27,6 +30,7 @@ def main():
     folder = ROOT / "artifacts/automation" / args.split
     folder.mkdir(parents=True, exist_ok=True)
     # OS releases this lock when the process exits, including crashes.
+    # Khóa hệ điều hành tự giải phóng khi tiến trình thoát, kể cả khi lỗi; mỗi split chỉ có một watcher.
     lock = (folder / ".watch.lock").open("a+b")
     if lock.seek(0, 2) == 0:
         lock.write(b"0")
@@ -42,6 +46,7 @@ def main():
     except OSError:
         raise SystemExit("A watcher already owns this split")
     stop = folder / "STOP"
+    # Tôn trọng STOP, Final chờ final-lock và dừng sau khi đánh giá thành công.
     while not stop.exists():
         if args.split == "final" and not (ROOT / "artifacts/automation/final-lock.json").is_file():
             atomic_json(folder / "status.json", dict(split="final", status="waiting_for_pilot_lock"))

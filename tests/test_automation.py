@@ -1,3 +1,5 @@
+"""Bảo vệ lập kế hoạch, đồng bộ CVAT và các cổng thu bài, timing, audit."""
+
 from copy import deepcopy
 import json
 
@@ -7,6 +9,7 @@ from annotabench.automation import collect, cvat_shapes, synchronize, task_plan
 from annotabench.data import CLASSES, read_json
 
 
+# Tạo hai ảnh và phân công chéo để kiểm tra tách biệt hai workflow của người.
 def sample():
     reference = dict(images=[dict(id=i, file_name=f"{i}.jpg", width=100, height=100) for i in range(1, 3)],
                      categories=[dict(id=i, name=n) for i, n in enumerate(CLASSES, 1)], annotations=[])
@@ -15,6 +18,7 @@ def sample():
     return reference, assignment
 
 
+# Kế hoạch phải tránh lặp ảnh theo người và không làm lộ nhãn tham chiếu.
 def test_plan_keeps_humans_on_different_images_and_has_no_reference_boxes():
     reference, assignment = sample()
     plan = task_plan(reference, assignment, "pilot")
@@ -37,6 +41,7 @@ def test_shapes_use_server_frame_order_and_server_label_ids():
         cvat_shapes(prediction, frames[:1], labels, reference["images"])
 
 
+# Ghi nhận thao tác trên CVAT giả để phát hiện việc ghi đè nhãn.
 class FakeCVAT:
     url = "http://localhost:8080"
 
@@ -65,6 +70,7 @@ class FakeCVAT:
         return self.task
 
 
+# Chạy lại đồng bộ phải giữ nguyên phần nhãn người đã sửa.
 def test_resume_does_not_replace_human_edits(tmp_path):
     reference, assignment = sample()
     prediction = deepcopy(reference)
@@ -89,6 +95,7 @@ def test_unknown_existing_annotations_are_never_overwritten(tmp_path):
     assert not client.writes
 
 
+# Nhãn AI có sẵn không được xem là bài người đã hoàn thành.
 def test_collect_does_not_treat_seeded_ai_as_human_completion(tmp_path):
     reference, assignment = sample()
     plan = task_plan(reference, assignment, "pilot")
@@ -100,6 +107,7 @@ def test_collect_does_not_treat_seeded_ai_as_human_completion(tmp_path):
     assert not list(tmp_path.iterdir())
 
 
+# Gửi lại timing phải giữ bản gốc và không tạo bản ghi trùng.
 def test_timing_api_is_idempotent_and_preserves_original(tmp_path, monkeypatch):
     import uuid
     from fastapi.testclient import TestClient
@@ -117,6 +125,7 @@ def test_timing_api_is_idempotent_and_preserves_original(tmp_path, monkeypatch):
     assert client.post("/automation/timings", json=dict(row, active_seconds=15)).status_code == 422
 
 
+# Audit và khóa Final chỉ được đi tiếp khi đủ điều kiện trước đó.
 def test_audit_requires_reference_and_final_lock_requires_evaluated_pilot(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
     import annotabench.api as api

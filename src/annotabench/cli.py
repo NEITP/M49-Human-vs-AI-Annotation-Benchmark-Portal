@@ -1,3 +1,4 @@
+"""Điểm vào dòng lệnh cho chuẩn bị dữ liệu, trao đổi CVAT và đánh giá benchmark."""
 import argparse
 import zipfile
 from pathlib import Path
@@ -6,9 +7,11 @@ from .data import WORKFLOWS, import_coco, read_json, validate, write_json
 from .pipeline import assignments, evaluate_prelabel, evaluate_run, infer, prepare, prepare_kitti, read_timings, timing_breakdown
 
 
+# Khai báo và điều phối tám subcommand; kiểm tra dữ liệu tại ranh giới nhập/xuất.
 def main():
     parser = argparse.ArgumentParser(description="AnnotaBench M49 CLI")
     commands = parser.add_subparsers(dest="command", required=True)
+    # prepare / prepare-kitti chuyển nguồn sang reference; assign tạo phân công cân bằng.
     command = commands.add_parser("prepare")
     command.add_argument("--labels", required=True)
     command.add_argument("--images", required=True)
@@ -29,6 +32,7 @@ def main():
     command.add_argument("--reference", required=True)
     command.add_argument("--output", required=True)
     command = commands.add_parser("infer")
+    # infer lưu dự đoán có score và metadata, không tạo bài gán nhãn của người.
     command.add_argument("--reference", required=True)
     command.add_argument("--images", required=True)
     command.add_argument("--weights", required=True)
@@ -38,6 +42,7 @@ def main():
     command.add_argument("--nms-iou", type=float, default=0.7)
     command.add_argument("--imgsz", type=int, default=640)
     command = commands.add_parser("import-cvat")
+    # import-cvat chuẩn hóa COCO đã xuất; export-cvat đóng ZIP theo cấu trúc CVAT nhận.
     command.add_argument("--reference", required=True)
     command.add_argument("--exports", nargs="+", required=True, help="Extracted COCO JSON exports")
     command.add_argument("--output", required=True)
@@ -46,6 +51,7 @@ def main():
     command.add_argument("--annotations", required=True)
     command.add_argument("--output", required=True)
     command = commands.add_parser("evaluate-prelabel")
+    # evaluate-prelabel chỉ chấm AI; evaluate so sánh đủ ba workflow cùng timing nếu được cung cấp.
     command.add_argument("--reference", required=True)
     command.add_argument("--ai-prelabel", required=True)
     command.add_argument("--config", required=True)

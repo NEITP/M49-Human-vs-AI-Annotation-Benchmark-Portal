@@ -1,3 +1,5 @@
+"""Bảo vệ phép đo chất lượng, chuẩn hóa dữ liệu và khả năng tái lập benchmark."""
+
 from copy import deepcopy
 
 import pytest
@@ -8,11 +10,13 @@ from annotabench.evaluation import coco_ap, correction, iou, match, quality
 from annotabench.pipeline import assignments, evaluate_run, read_timings
 
 
+# Reference tối thiểu dùng chung để kiểm tra matching và AP.
 @pytest.fixture
 def reference():
     return dict(images=[dict(id=1,file_name="a.jpg",width=100,height=100)],categories=[dict(id=i,name=n) for i,n in enumerate(CLASSES,1)],annotations=[dict(id=1,image_id=1,category_id=1,bbox=[10,10,20,20])])
 
 
+# Matching phải xử lý hình học, hộp trùng và sai lớp đúng quy tắc một đối một.
 def test_geometry_and_duplicates(reference):
     assert iou([0,0,10,10],[5,0,10,10]) == pytest.approx(1/3)
     prediction=deepcopy(reference)
@@ -44,6 +48,7 @@ def test_perfect_coco(reference):
     assert coco_ap(reference,prediction)["map_50_95"] == pytest.approx(1)
 
 
+# Tách số hộp thêm khỏi tỷ lệ sửa trên snapshot AI ban đầu.
 def test_correction_union_and_additions(reference):
     assisted=deepcopy(reference)
     assisted["annotations"][0].update(category_id=2,bbox=[12,10,20,20])
@@ -55,6 +60,7 @@ def test_correction_union_and_additions(reference):
     assert correction(empty,assisted)["correction_rate"] is None
 
 
+# Chặn dữ liệu không hợp lệ trước khi tính chỉ số.
 @pytest.mark.parametrize("change",["missing","duplicate","bad_bbox","nan","taxonomy"])
 def test_validation(reference,change):
     data=deepcopy(reference)
@@ -66,6 +72,7 @@ def test_validation(reference,change):
     with pytest.raises(ValueError):validate(data,reference)
 
 
+# Bảo vệ hồi quy ID annotation: chỉ chấp nhận số nguyên dương, không nhận bool.
 @pytest.mark.parametrize("with_reference", [False, True])
 @pytest.mark.parametrize("annotation_id", [0, -1, False, True, 1.5, 1.0, "1", None])
 def test_validation_rejects_invalid_annotation_ids(reference, with_reference, annotation_id):
@@ -123,6 +130,7 @@ def test_import_coco_normalizes_zero_annotation_id(reference):
     assert exported["annotations"][0]["id"] == 0
 
 
+# Chuẩn hóa ID xuất từ CVAT và phát hiện thiếu dữ liệu xuất.
 def test_cvat_remap_and_missing_export(reference):
     exported=deepcopy(reference)
     exported["images"][0]["id"]=99
@@ -142,6 +150,7 @@ def test_assignments_balanced(reference,tmp_path):
     assert all(r["manual"]!=r["ai_assisted"] for r in rows)
 
 
+# Cùng đầu vào phải tạo run tái lập và đọc được qua API.
 def test_run_reproducible_and_api(reference,tmp_path,monkeypatch):
     import annotabench.api as api
     predictions={name:deepcopy(reference) for name in ["manual","ai_prelabel","ai_assisted"]}
@@ -164,6 +173,7 @@ def test_timing_duplicates(tmp_path):
     with pytest.raises(ValueError):read_timings(path)
 
 
+# Kiểm tra luồng CLI từ chuẩn bị dữ liệu tới xuất nhãn.
 def test_normal_cli_prepare_and_export(tmp_path,monkeypatch):
     import json
     import sys
@@ -192,6 +202,7 @@ def test_normal_cli_prepare_and_export(tmp_path,monkeypatch):
         assert json.loads(archive.read("annotations/instances_default.json"))["images"] == final["images"]
 
 
+# Metadata suy luận phải gắn đúng dữ liệu và cấu hình đã dùng.
 def test_inference_metadata_binding(reference,tmp_path):
     from annotabench.data import digest
     predictions={name:deepcopy(reference) for name in ["manual","ai_prelabel","ai_assisted"]}

@@ -1,4 +1,6 @@
-"""Regression coverage for Wave 2C conversion and deployment hygiene."""
+"""Bảo vệ lọc crowd và các điều kiện vệ sinh cấu hình triển khai đợt 2C.
+
+Regression coverage for Wave 2C conversion and deployment hygiene."""
 
 import json
 from pathlib import Path
@@ -14,6 +16,7 @@ from annotabench.pipeline import prepare
 ROOT = Path(__file__).resolve().parents[1]
 
 
+# Dùng nhãn tổng hợp để kiểm tra bỏ crowd mà giữ nguyên hộp thông thường.
 @pytest.mark.parametrize("include_crowd", [False, True])
 def test_prepare_skips_crowd_and_preserves_regular_boxes(tmp_path, include_crowd):
     images = tmp_path / "images"
@@ -61,6 +64,7 @@ def test_prepare_skips_crowd_and_preserves_regular_boxes(tmp_path, include_crowd
         ]
 
 
+# Kiểm tra cấu hình container theo các yêu cầu triển khai của repo.
 def test_container_configuration():
     dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
     compose = (ROOT / "compose.yaml").read_text(encoding="utf-8")
@@ -87,6 +91,7 @@ def test_container_configuration():
         assert f"ANNOTABENCH_{name}: {path}" in compose
 
 
+# Kiểm tra cấu hình CI và sự hiện diện của giấy phép.
 def test_ci_and_license():
     workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
     for required in ("pytest", "actions/checkout@v4", "actions/setup-python@v5",
@@ -100,6 +105,7 @@ def test_ci_and_license():
         assert required in license_text
 
 
+# Đối chiếu ràng buộc Pillow với phiên bản thực đang được kiểm thử.
 def test_pillow_requirement_and_installed_version():
     assert '"pillow>=13,<14"' in (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     assert int(pillow_version.split(".")[0]) >= 13

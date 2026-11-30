@@ -1,6 +1,9 @@
+// Khóa điều khiển timer trước khi xác định vai trò và block; API là nơi kiểm tra quyền cuối cùng.
 // Shared by manager timer and participant-only timer. API remains authoritative.
+// Vô hiệu hóa các nút trước khi danh tính được kiểm tra.
 for(const id of ['start','pause','finish'])document.getElementById(id).disabled=true;
 if(typeof identityAllowed!=='undefined')identityAllowed=false;
+// Người phụ trách dùng điều khiển quản lý; annotator phải khớp vai trò phiên đã lưu và block/workflow được giao.
 identityReady.then(async user=>{
   if(typeof timerRole!=='undefined')timerRole=user.role;
   if(user.role==='A5'){

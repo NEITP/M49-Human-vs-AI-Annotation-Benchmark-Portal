@@ -1,4 +1,7 @@
-"""Resumable CVAT orchestration; human submissions and audit remain explicit."""
+"""Resumable CVAT orchestration; human submissions and audit remain explicit.
+
+Điều phối CVAT có thể tiếp tục; bài người làm và audit luôn cần xác nhận tường minh.
+"""
 import argparse
 import csv
 from datetime import datetime, timezone
@@ -18,6 +21,7 @@ from .data import CLASSES, digest, file_hash, import_coco, read_json, validate, 
 from .references import manifest_hash, archive_reference, current_audit
 
 
+# Ghi tệp tạm rồi thay thế để người đọc không thấy JSON mới ghi dở.
 def atomic_json(path, value):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -26,7 +30,9 @@ def atomic_json(path, value):
     temporary.replace(path)
 
 
+# REST client kiểm tra origin nhằm bảo vệ credential khi gửi yêu cầu.
 class CVAT:
+    # Nạp xác thực; credential từ tệp phải khớp origin cấu hình.
     def __init__(self, url, credentials=None):
         self.url = url.rstrip("/")
         self.headers = {"Accept": "application/vnd.cvat+json"}
@@ -38,6 +44,7 @@ class CVAT:
                 raise ValueError("Credential origin does not match CVAT URL")
             self.headers.update(auth["headers"])
 
+    # Gửi JSON/multipart; kiểm tra tiền tố origin trước khi gắn header xác thực.
     def request(self, method, path, data=None, files=None, raw=False):
         url = path if path.startswith(self.url + "/") else self.url + path
         if not url.startswith(self.url + "/"):
@@ -66,6 +73,7 @@ class CVAT:
             raise RuntimeError(f"CVAT {method} {path}: HTTP {error.code}: {message}") from None
         return content if raw else (json.loads(content) if content else {})
 
+    # Gom các trang CVAT, hỗ trợ cả endpoint trả danh sách trực tiếp.
     def list(self, path):
         result = []
         while path:
@@ -76,6 +84,7 @@ class CVAT:
             path = page.get("next")
         return result
 
+    # Chờ tác vụ nền hoàn tất; báo lỗi/timeout tường minh trước khi tiếp tục.
     def wait(self, request_id, timeout=600):
         until = time.monotonic() + timeout
         path = "/api/requests/" + urllib.parse.quote(request_id, safe="")
@@ -89,6 +98,7 @@ class CVAT:
         raise TimeoutError("CVAT request still running; rerun to resume")
 
 
+# Tạo block theo người/workflow, yêu cầu đúng tập ảnh và không lặp người trên cùng ảnh.
 def task_plan(reference, assignment, split):
     validate(reference)
     rows = assignment["assignments"]
@@ -109,6 +119,7 @@ def task_plan(reference, assignment, split):
     return plan
 
 
+# Dùng tên ảnh/thứ tự frame thực tế của CVAT để tránh gán bbox sang ảnh khác.
 def cvat_shapes(prediction, frames, labels, images):
     """Use CVAT's actual filenames/frame order, never the upload order."""
     by_id = {im["id"]: im for im in images}
@@ -131,6 +142,7 @@ def cvat_shapes(prediction, frames, labels, images):
     return shapes
 
 
+# Tiếp tục task đã lưu; chỉ seed assisted trống và chưa làm, không ghi đè nhãn người.
 def synchronize(client, reference, prediction, plan, state_path, image_root):
     from .access import members, enrollment_configured
     enrollment = members()
@@ -212,12 +224,14 @@ def synchronize(client, reference, prediction, plan, state_path, image_root):
     return state
 
 
+# Ràng buộc manifest, assignment, prelabel và server để không trộn hai thí nghiệm.
 def experiment_binding(reference, prediction, plan, server):
     assignment = [{k: s[k] for k in ("key", "workflow", "annotator", "images", "block")} for s in plan]
     return dict(manifest_sha256=manifest_hash(reference), assignment_sha256=digest(assignment),
                 prelabel=digest(prediction), server=server)
 
 
+# Chuyển state cũ khi đầu vào gốc khớp; giữ bản sao/tham chiếu cũ để truy vết.
 def migrate_state(state, reference, prediction, plan, server, state_path):
     old = state.get("binding", {})
     if "reference" not in old:
@@ -237,6 +251,7 @@ def migrate_state(state, reference, prediction, plan, server, state_path):
     return state
 
 
+# Chỉ thu job completed; chụp sớm task_snapshots dù còn task chưa xong, chặn sửa sau snapshot.
 def collect(client, reference, plan, state, output, prelabel_path=None):
     """Only export completed jobs; no inference is substituted for human work."""
     if prelabel_path is None:
@@ -317,6 +332,7 @@ def collect(client, reference, plan, state, output, prelabel_path=None):
     return dict(status="human_submissions_collected")
 
 
+# Kiểm tra từng phiên trước khi báo chờ timing, không che dữ liệu lỗi bằng trạng thái chờ.
 def missing_timing_blocks(path, plan):
     """Validate every collected row before treating incomplete timing as waiting."""
     expected = {(s["annotator"], s["workflow"], s["block"]) for s in plan}
@@ -340,6 +356,7 @@ def missing_timing_blocks(path, plan):
     return sorted(key[2] for key in expected - observed)
 
 
+# Chỉ tổng hợp khi mọi block dự kiến có active time dương được báo cáo.
 def measured_timings(path, plan):
     from .pipeline import read_timings
     expected = {(s["annotator"], s["workflow"], s["block"]) for s in plan}
@@ -356,6 +373,7 @@ def measured_timings(path, plan):
     return read_timings(path)
 
 
+# Ngưỡng seed tùy chọn phải hữu hạn, dương và conf <= cvat_seed_conf <= 1.
 def validate_seed_conf(settings):
     value = settings.get("cvat_seed_conf")
     if value is None:
@@ -368,6 +386,7 @@ def validate_seed_conf(settings):
     return float(value)
 
 
+# Lọc seed riêng nếu có, giữ bộ dự đoán đầy đủ dùng cho AP.
 def seed_prelabel(reference, prediction, settings):
     seed_conf = validate_seed_conf(settings)
     if seed_conf is None:
@@ -376,6 +395,7 @@ def seed_prelabel(reference, prediction, settings):
     return filter_predictions(prediction, reference, seed_conf)
 
 
+# Chỉ dùng lại snapshot khi hash/cấu hình/checkpoint khớp; không đổi snapshot trong Pilot.
 def infer_once(reference, settings, output, image_root, weights):
     validate_seed_conf(settings)
     from .pipeline import infer
@@ -396,6 +416,7 @@ def infer_once(reference, settings, output, image_root, weights):
     return read_json(output)
 
 
+# Đối chiếu model/cấu hình khóa; kiểm tra hash mở rộng khi có, tách khỏi revision nhãn.
 def verify_final_lock(lock_path, config, reference, assignments_path,
                       benchmark_config_path="configs/benchmark.json", guide_path="docs/annotation-guide.md"):
     """Verify frozen experiment inputs, independently of audited label revisions."""
@@ -424,6 +445,7 @@ def verify_final_lock(lock_path, config, reference, assignments_path,
         raise ValueError("Final lock image manifest mismatch")
 
 
+# Điều phối các bước; chờ đủ bài người, audit hiện hành và timing thật trước đánh giá.
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--split", choices=["pilot", "final"], default="pilot")

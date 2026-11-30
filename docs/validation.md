@@ -16,7 +16,7 @@ Các số trong fixture là đầu vào kiểm thử phần mềm. Không dùng 
 
 ## Cập nhật kiểm chứng hệ thống · 30/11/2026
 
-Các bằng chứng dưới đây bổ sung cho lịch sử bàn giao; `docs/pytest-result.txt` giữ nguyên kết quả 17 test ban đầu theo F-16. Không dùng trạng thái MVP cũ để mô tả năng lực phần mềm hiện tại, cũng không diễn giải kiểm thử phần mềm thành kết quả benchmark người.
+Các bằng chứng dưới đây bổ sung cho lịch sử 17 test bàn giao đợt đầu ở mục trên. Không dùng trạng thái MVP cũ để mô tả năng lực phần mềm hiện tại, cũng không diễn giải kiểm thử phần mềm thành kết quả benchmark người.
 
 ### Suite tự động
 

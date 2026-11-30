@@ -1,3 +1,4 @@
+// Dashboard tổng hợp KPI của ba workflow, biểu đồ, lớp phủ nhãn và timer theo block.
 const $ = id => document.getElementById(id);
 const labels = {manual:'Manual',ai_prelabel:'AI-prelabel',ai_assisted:'AI-assisted'};
 const names = ['car','truck','bus','pedestrian'];
@@ -6,6 +7,7 @@ let imageRequest = 0;
 const number = (value, digits=3) => value === null || value === undefined || !Number.isFinite(Number(value)) ? 'N/A' : Number(value).toFixed(digits);
 const minutes = value => value == null ? null : value / 60;
 const workflowLabel = key => labels[key] ?? key ?? 'N/A';
+// Xuất CSV có BOM UTF-8 và CRLF; escape dấu nháy để bảng tính đọc đúng tiếng Việt và giá trị nhiều dòng.
 function buildSummaryCsv(runData, classFilter) {
   const header = 'run_id,data_kind,class_filter,workflow,precision,recall,f1,matched_iou,map_50_95,human_minutes,inference_seconds,human_seconds_per_image,human_seconds_per_box,cost';
   const escape = value => '"' + String(value ?? 'N/A').replaceAll('"', '""') + '"';
@@ -20,6 +22,7 @@ function buildSummaryCsv(runData, classFilter) {
   });
   return '\ufeff' + [header, ...rows].join('\r\n') + '\r\n';
 }
+// Lớp phủ TP/FP/FN ghép tham lam cùng lớp theo IoU giảm dần; chỉ phục vụ viewer, không thay evaluator.
 function classifyBoxes(gtBoxes, predBoxes, threshold=0.5) {
   const iou = (a, b) => {
     const [ax, ay, aw, ah] = a.bbox;
@@ -45,6 +48,7 @@ function classifyBoxes(gtBoxes, predBoxes, threshold=0.5) {
     fp: predBoxes.filter((_, p) => !matchedPred.has(p)),
     fn: gtBoxes.filter((_, g) => !matchedGt.has(g))};
 }
+// Dựng thanh biểu đồ bằng node DOM, giới hạn chiều rộng hiển thị theo tỷ lệ hợp lệ.
 function addBar(body, labelText, fraction, valueText) {
   const row = document.createElement('div'); row.className = 'bar-row';
   const label = document.createElement('span'); label.textContent = labelText;
@@ -55,6 +59,7 @@ function addBar(body, labelText, fraction, valueText) {
   const value = document.createElement('span'); value.textContent = valueText;
   row.append(label, track, value); body.append(row);
 }
+// Tách chỉ số seed CVAT khỏi AP ngưỡng thấp; hiển thị thời gian và các loại chỉnh sửa với mẫu số riêng.
 function renderSummaryCharts() {
   const operating = current.ai_prelabel_operating?.overall;
   $('operating-summary').textContent = operating
@@ -74,6 +79,7 @@ function renderSummaryCharts() {
     }
   } else correctionBars.textContent = 'Không có hộp AI ban đầu để vẽ phân bố chỉnh sửa.';
 }
+// Tính F1 và matched IoU theo ảnh từ TP/FP/FN và tổng IoU đã ghi trong run.
 function renderImageMetrics(id, workflow) {
   const q = current?.metrics?.[workflow]?.per_image?.find(item => String(item.image_id) === String(id));
   const denominator = q && q.tp != null && q.fp != null && q.fn != null ? 2 * q.tp + q.fp + q.fn : null;
@@ -81,6 +87,7 @@ function renderImageMetrics(id, workflow) {
   const matchedIou = q?.tp > 0 && q.iou_sum != null ? q.iou_sum / q.tp : null;
   $('image-metrics').textContent = `TP ${number(q?.tp, 0)} · FP ${number(q?.fp, 0)} · FN ${number(q?.fn, 0)} · F1 ${number(f1)} · Matched IoU ${number(matchedIou)}`;
 }
+// Gán textContent cho từng ô để dữ liệu được hiển thị an toàn như văn bản.
 function tableRow(body, values) {
   const row = document.createElement('tr');
   for (const value of values) {
@@ -90,6 +97,7 @@ function tableRow(body, values) {
   }
   body.append(row);
 }
+// Tạo hàng thông báo chiếm đủ cột khi bảng không có dữ liệu.
 function emptyTable(body, columns, message) {
   const row = document.createElement('tr');
   const cell = document.createElement('td');
@@ -98,6 +106,7 @@ function emptyTable(body, columns, message) {
   row.append(cell);
   body.append(row);
 }
+// Speedup là active time Manual chia AI-assisted; giữ riêng active và wall time trong bảng chi tiết.
 function renderTiming() {
   const manual = current.metrics?.manual?.resources ?? {};
   const assisted = current.metrics?.ai_assisted?.resources ?? {};
@@ -125,6 +134,7 @@ function renderTiming() {
   if (!annotators.children.length) emptyTable(annotators, 6, message);
   if (!blocks.children.length) emptyTable(blocks, 6, message);
 }
+// Hiển thị các nhóm điều kiện ánh sáng có trong run theo từng workflow.
 function renderTimeofday() {
   const body = $('timeofday-body');
   body.replaceChildren();
@@ -138,8 +148,11 @@ function renderTimeofday() {
   }
   if (!buckets.length) emptyTable(body, 7, 'Không có phân nhóm timeofday.');
 }
+// Đọc JSON từ API; chuyển HTTP lỗi thành ngoại lệ để giao diện báo trạng thái.
 async function json(url) { const r = await fetch(url); if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); }
+// Tải tệp từ Blob và thu hồi URL tạm sau khi bắt đầu tải.
 function save(filename, text, type='application/json') {const url=URL.createObjectURL(new Blob([text],{type}));const a=document.createElement('a');a.href=url;a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+// Cập nhật bảng KPI, F1, correction và biểu đồ theo run cùng bộ lọc lớp; dữ liệu thiếu giữ N/A.
 function render() {
   if (!current) return;
   $('metrics').replaceChildren(); $('bars').replaceChildren();
@@ -162,6 +175,7 @@ $('class').onchange=render;$('download').onclick=()=>{if(current)save(`benchmark
 $('download-csv').onclick = () => {
   if (current) save('benchmark-' + current.run_id + '.csv', buildSummaryCsv(current, $('class').value), 'text/csv;charset=utf-8');
 };
+// Vẽ ảnh gốc cùng hộp, bỏ phản hồi cũ khi người dùng đổi ảnh nhanh.
 async function draw() {
   const request = ++imageRequest;
   const run = $('run').value, id = $('image').value, workflow = $('workflow').value;
@@ -202,11 +216,14 @@ async function draw() {
   }
 }
 for(const id of ['image','workflow','gt','error-mode'])$(id).onchange=draw;
+// Timer dashboard giữ phiên trong localStorage; finishedRecord cố định số liệu khi thử gửi lại.
 let timer=null;
+// Cập nhật đồng hồ và khóa các trường định danh của phiên đang lưu.
 function timerView(){if(!timer)return;for(const [id,key] of [['annotator','annotator'],['timing-workflow','workflow'],['block','block']]){$(id).value=timer[key];$(id).disabled=true;}const active=timer.active+(timer.running?Date.now()-timer.last:0);$('clock').textContent=`${(active/60000).toFixed(1)} phút hoạt động`;$('pause').textContent=timer.running?'Tạm dừng':'Tiếp tục';localStorage.setItem('annotabench-timer',JSON.stringify(timer));}
 $('start').onclick=()=>{timer={session_id:crypto.randomUUID(),annotator:$('annotator').value,workflow:$('timing-workflow').value,block:$('block').value,start:Date.now(),last:Date.now(),active:0,running:true};$('start').disabled=true;$('pause').disabled=false;$('finish').disabled=false;timerView();};
 $('pause').onclick=()=>{if(timer.running){timer.active+=Date.now()-timer.last;timer.running=false;}else{timer.last=Date.now();timer.running=true;}timerView();};
 $('finish').onclick=async()=>{if(!timer)return;const now=Date.now();if(!timer.finishedRecord){timer.active+=timer.running?now-timer.last:0;timer.running=false;timer.finishedRecord={session_id:timer.session_id,annotator:timer.annotator,workflow:timer.workflow,block:timer.block,active_seconds:timer.active/1000,wall_seconds:(now-timer.start)/1000};}timerView();$('pause').disabled=true;$('finish').disabled=true;const record=timer.finishedRecord;const clean=v=>'"'+String(v).replaceAll('"','""')+'"';const fields=['session_id','annotator','workflow','block','active_seconds','wall_seconds'];save(`timing-${timer.session_id}.csv`,fields.join(',')+'\n'+fields.map(k=>clean(record[k])).join(',')+'\n','text/csv');try{const response=await fetch('/automation/timings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(record)});if(!response.ok){const problem=await response.json();throw Error(problem.detail||response.status);}timer=null;localStorage.removeItem('annotabench-timer');for(const id of ['annotator','timing-workflow','block'])$(id).disabled=false;$('start').disabled=false;$('timer-status').textContent='Đã lưu session trên máy chủ, tự gộp CSV và tải bản sao. Có thể đóng tab này.';}catch(e){$('finish').disabled=false;$('timer-status').textContent='Đã tải CSV nhưng chưa lưu máy chủ: '+e.message+'. Phiên được giữ lại; bấm Hoàn tất để thử lại.';}};
+// Phục hồi phiên ở trạng thái tạm dừng; không cộng thời gian từ lúc đóng trang.
 const stored=localStorage.getItem('annotabench-timer');if(stored){try{timer=JSON.parse(stored);if(timer.running){timer.active+=Math.max(0,timer.lastSaved-timer.last)||0;}timer.running=false;timer.last=Date.now();$('start').disabled=true;$('pause').disabled=false;$('finish').disabled=false;$('timer-status').textContent='Đã khôi phục session ở trạng thái tạm dừng. Kiểm tra khoảng thời gian từ lần lưu cuối.';}catch{localStorage.removeItem('annotabench-timer');}}
 if(!timer){const params=new URLSearchParams(location.search);for(const [key,id] of [['annotator','annotator'],['block','block']]){if(params.has(key))$(id).value=params.get(key);}if(['manual','ai_assisted'].includes(params.get('workflow')))$('timing-workflow').value=params.get('workflow');}
 setInterval(()=>{if(timer){timer.lastSaved=Date.now();timerView();}},1000);

@@ -1,3 +1,4 @@
+"""Tính chất lượng, sửa nhãn và bất định theo quy tắc ghép cặp của benchmark."""
 import contextlib
 import io
 from copy import deepcopy
@@ -8,6 +9,7 @@ from scipy.optimize import linear_sum_assignment
 from .data import CLASSES
 
 
+# Tính giao trên hợp bbox [x, y, width, height] liên tục, không cộng thêm một pixel.
 def iou(a, b):
     ax, ay, aw, ah = a
     bx, by, bw, bh = b
@@ -15,6 +17,7 @@ def iou(a, b):
     return intersection / (aw * ah + bw * bh - intersection)
 
 
+# Ghép 1–1 bằng linear_sum_assignment: ưu tiên số cặp hợp lệ rồi mới tổng IoU.
 def match(left, right, threshold=0.5, same_class=True):
     """Maximize eligible pair count first, then total IoU. Invalid edges score zero."""
     if not left or not right:
@@ -24,11 +27,13 @@ def match(left, right, threshold=0.5, same_class=True):
     if same_class:
         eligible &= np.array([[a["category_id"] == b["category_id"] for b in right] for a in left])
     bonus = min(len(left), len(right)) + 1
+    # Bonus lớn hơn mọi lợi ích IoU khi đổi số cặp: ưu tiên số TP trước độ khít bbox.
     scores = np.where(eligible, bonus + overlaps, 0)
     rows, columns = linear_sum_assignment(scores, maximize=True)
     return [(int(r), int(c), float(overlaps[r, c])) for r, c in zip(rows, columns) if eligible[r, c]]
 
 
+# Cộng TP/FP/FN theo micro; mẫu số rỗng trả None thay vì tạo chỉ số giả.
 def summarize(rows):
     tp = sum(r["tp"] for r in rows)
     fp = sum(r["fp"] for r in rows)
@@ -40,6 +45,7 @@ def summarize(rows):
                 images=len(rows))
 
 
+# Tính overall, per_class, by_timeofday và per_image với matching cùng lớp tại IoU 0.5.
 def quality(reference, prediction):
     rows = []
     per_class = {name: [] for name in CLASSES}
@@ -61,6 +67,7 @@ def quality(reference, prediction):
                 by_timeofday={k: summarize(v) for k, v in groups.items()}, per_image=rows)
 
 
+# Đo sửa ròng qua hai snapshot, không suy ra thao tác thực tế hay thao tác đã hoàn tác.
 def correction(before, after, match_threshold=0.5, geometry_pixels=1.0):
     deleted = added = class_changed = geometry_changed = edited = 0
     for image in before["images"]:
@@ -77,7 +84,7 @@ def correction(before, after, match_threshold=0.5, geometry_pixels=1.0):
                     unchanged[l, r] = (a["category_id"] == b["category_id"]
                                        and edge_delta <= geometry_pixels
                                        and overlaps[l, r] >= match_threshold)
-            # Lock the maximum number of unchanged pairs, then maximize their IoU.
+            # L2, pha 1: khóa tối đa cặp không đổi rồi tối đa IoU, tránh ghép chéo tạo sửa giả.
             bonus = min(len(left), len(right)) + 1
             scores = np.where(unchanged, bonus + overlaps, 0)
             rows, columns = linear_sum_assignment(scores, maximize=True)
@@ -86,6 +93,7 @@ def correction(before, after, match_threshold=0.5, geometry_pixels=1.0):
             locked_right = {r for _, r in locked}
             left = [a for l, a in enumerate(left) if l not in locked_left]
             right = [a for r, a in enumerate(right) if r not in locked_right]
+        # Pha 2: ghép phần còn lại không ràng buộc lớp để nhận ra cả đổi lớp lẫn đổi hình học.
         pairs = match(left, right, match_threshold, same_class=False)
         deleted += len(left) - len(pairs)
         added += len(right) - len(pairs)
@@ -105,13 +113,14 @@ def correction(before, after, match_threshold=0.5, geometry_pixels=1.0):
                 match_threshold=match_threshold, geometry_pixels=geometry_pixels)
 
 
+# Chạy COCOeval; nhãn người dùng score 1.0, seed kiểm soát thứ tự tie để đo độ nhạy AP.
 def coco_ap(reference, prediction, human=False, seed=17):
     from pycocotools.coco import COCO
     from pycocotools.cocoeval import COCOeval
 
     rng = np.random.default_rng(seed)
     annotations = deepcopy(prediction["annotations"])
-    # COCO uses stable score sorting. Shuffle tie order explicitly and record the seed.
+    # COCO sắp score ổn định; xáo thứ tự tie theo seed, caller chạy nhiều seed để báo khoảng nhạy.
     annotations = [annotations[i] for i in rng.permutation(len(annotations))]
     results = [dict(image_id=a["image_id"], category_id=a["category_id"], bbox=a["bbox"], score=1.0 if human else a["score"]) for a in annotations]
     with contextlib.redirect_stdout(io.StringIO()):
@@ -139,6 +148,7 @@ def coco_ap(reference, prediction, human=False, seed=17):
                 max_detections=100, tie_seed=seed, human_constant_score=human)
 
 
+# Lấy mẫu ghép cặp theo scene_id hoặc ảnh, ước lượng CI chênh lệch micro-F1 assisted–manual.
 def paired_bootstrap(reference, manual_rows, assisted_rows, seed=17, samples=1000):
     groups = {}
     for index, image in enumerate(reference["images"]):

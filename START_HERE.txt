@@ -23,8 +23,7 @@ Tài liệu theo vai trò:
 Bàn giao mới: python tools/build_delivery.py --workspace . --output delivery.zip --include-file START_HERE.txt
 Allowlist và quét bí mật chặn file không an toàn; ZIP có SHA256SUMS.json mới.
 START_HERE.txt được thêm tường minh vào delivery_reports/ vì chưa nằm trong allowlist mặc định.
-SHA256SUMS.json ở gốc repo chỉ là bản chụp lịch sử đợt đầu 27/11/2026.
-Word/PPT bàn giao cũ và docs/pytest-result.txt (17 test ban đầu) giữ làm lịch sử.
+Lịch sử bàn giao đợt đầu 27/11/2026 (17 test ban đầu) và cập nhật mới nhất được ghi nhận trong docs/validation.md.
 
 Đã kiểm chứng phần mềm và CVAT sandbox cô lập (sai số 0.0 px), chưa thu benchmark người.
 Cần kiểm chứng máy khách Tailscale khác mạng, audit thật của A5, phiên Pilot/Final,

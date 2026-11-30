@@ -1,3 +1,4 @@
+// Kiểm tra dashboard bằng DOM giả và các kịch bản Node VM.
 const fs = require('node:fs');
 const vm = require('node:vm');
 const assert = require('node:assert/strict');
@@ -5,6 +6,7 @@ const source = fs.readFileSync('src/annotabench/static/app.js', 'utf8');
 const html = fs.readFileSync('src/annotabench/static/index.html', 'utf8');
 
 // Only DOM operations are supported. Any HTML sink fails immediately.
+// DOM giả từ chối các điểm chèn HTML để phát hiện render không an toàn.
 class Element {
   constructor(tag) { this.tagName = tag; this.children = []; this.style = {}; this.value = ''; this._text = ''; }
   set textContent(value) { this._text = String(value); this.children = []; }
@@ -16,6 +18,7 @@ class Element {
 }
 const nodes = Object.fromEntries([...html.matchAll(/id="([^"]+)"/g)].map(match => [match[1], new Element('fixture')]));
 nodes.class.value = 'overall';
+// Cô lập mã dashboard với dữ liệu và API giả.
 const context = vm.createContext({
   document: {getElementById: id => nodes[id], createElement: tag => new Element(tag)},
   fetch: async () => ({ok: true, json: async () => []}),
@@ -25,12 +28,14 @@ const context = vm.createContext({
 vm.runInContext(source, context);
 function render(run) { context.fixture = run; vm.runInContext('current = fixture; render();', context); }
 const quality = {precision: .8, recall: .75, f1: .774, matched_iou: .9, images: 2};
+// Tạo chỉ số tổng hợp để đối chiếu tốc độ, thời gian và chi phí.
 function metric(seconds) { return {
   overall: {...quality}, per_class: {car: {...quality}}, coco_ap: {map_50_95: .6},
   by_timeofday: {night: {...quality, images: 1}, daytime: {...quality}},
   resources: {human_active_seconds: seconds, inference_seconds: 12, image_count: 2,
     submitted_boxes: 4, human_seconds_per_image: seconds / 2, human_seconds_per_box: seconds / 4, cost: 0},
 }; }
+// Dữ liệu ba workflow có phân rã timing theo người và block.
 const fixture = {
   metrics: {manual: metric(180), ai_prelabel: metric(0), ai_assisted: metric(120)},
   correction: {correction_rate: .25, addition_rate: .2, initial_boxes: 8, final_boxes: 10,
@@ -46,6 +51,7 @@ const fixture = {
 const rows = id => nodes[id].children.map(row => row.children.map(cell => cell.textContent));
 const scenario = process.argv[2];
 async function check() {
+// Đủ dữ liệu: kiểm tra bảng chỉ số, biểu đồ và bộ lọc lớp.
 if (scenario === 'full') {
   render(fixture);
   assert.deepEqual(rows('metrics')[0].slice(-2), ['90.000', '45.000']);
@@ -63,6 +69,7 @@ if (scenario === 'full') {
   assert.deepEqual(rows('block-timing-body')[1], ['b2', 'A2', 'AI-assisted', '2.000', '3.000', '2']);
   nodes.class.value = 'car'; render(fixture);
   assert.equal(rows('timeofday-body').length, 6);
+// Run cũ thiếu trường phải hiển thị N/A và xóa hàng của run trước.
 } else if (scenario === 'legacy') {
   render(fixture); // Switching runs must clear old rows.
   for (const m of Object.values(fixture.metrics)) {
@@ -92,6 +99,7 @@ if (scenario === 'full') {
   fixture.correction = {initial_boxes: 8, final_boxes: 0, added: 0, deleted: null}; render(fixture);
   assert.match(nodes['correction-bars'].textContent, /XóaN\/A.*ThêmN\/A/);
   fixture.correction = null; render(fixture);
+// Chuỗi giống HTML chỉ được hiển thị dưới dạng văn bản.
 } else if (scenario === 'xss') {
   const payload = '<img src=x onerror=alert(1)>';
   fixture.metrics.manual.by_timeofday = {[payload]: {...quality}};
@@ -104,6 +112,7 @@ if (scenario === 'full') {
     walk(nodes[id]);
   }
   assert.doesNotMatch(source, /\.innerHTML\b|\.insertAdjacentHTML\b/);
+// CSV phải escape dấu nháy, xuống dòng và giữ BOM khi tải.
 } else if (scenario === 'csv') {
   context.fixture = {...fixture, run_id: 'run,"vi"\r\nnext', data_kind: null};
   const csv = vm.runInContext('buildSummaryCsv(fixture, "car")', context);
@@ -120,6 +129,7 @@ if (scenario === 'full') {
   assert.ok(context.saved[1].startsWith('\ufeff'));
   context.saved = null; vm.runInContext('current = null;', context);
   nodes['download-csv'].onclick(); assert.equal(context.saved, null);
+// Phân loại TP/FP/FN theo lớp, IoU và ghép một đối một.
 } else if (scenario === 'boxes') {
   const box = (category_id, bbox = [0, 0, 10, 10]) => ({category_id, bbox});
   const classify = (gt, pred) => { context.gtBoxes = gt; context.predBoxes = pred; return vm.runInContext('classifyBoxes(gtBoxes, predBoxes)', context); };
@@ -139,6 +149,7 @@ if (scenario === 'full') {
   result = classify([box(1)], []); assert.equal(result.fn.length, 1);
   context.gtBoxes = [box(1)]; context.predBoxes = [box(1, [0, 0, 6, 10])];
   assert.equal(vm.runInContext('classifyBoxes(gtBoxes, predBoxes, 0.7).tp.length', context), 0);
+// Hiển thị riêng ngưỡng seed và hỗ trợ run dùng một ngưỡng.
 } else if (scenario === 'operating') {
   fixture.ai_prelabel_operating = {overall: {...quality, precision: .95}};
   fixture.provenance = {config: {cvat_seed_conf: .4}};
@@ -151,6 +162,7 @@ if (scenario === 'full') {
   assert.equal(nodes['operating-summary'].textContent, 'Chế độ 1 ngưỡng (AI-prelabel dùng chung một snapshot cho AP và CVAT seed).');
   delete fixture.ai_prelabel_operating; render(fixture);
   assert.match(nodes['operating-summary'].textContent, /Chế độ 1 ngưỡng/);
+// Ghi nhận lệnh canvas để kiểm tra màu lỗi và chỉ số theo ảnh.
 } else if (scenario === 'viewer') {
   const calls = [];
   const ctx = {drawImage() {}, clearRect() {}, strokeRect(...args) {calls.push([this.strokeStyle, ...args]);}, fillText(text) {calls.push(text);}, setLineDash(dash) {calls.push(Array.from(dash));}};

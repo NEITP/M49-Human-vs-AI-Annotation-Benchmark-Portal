@@ -1,4 +1,6 @@
-"""Synthetic preview isolation and standalone AI evaluation contracts."""
+"""Bảo vệ cách ly demo tổng hợp và hợp đồng đánh giá AI độc lập.
+
+Synthetic preview isolation and standalone AI evaluation contracts."""
 import ast
 from copy import deepcopy
 import importlib.util
@@ -18,6 +20,7 @@ from annotabench.evaluation import coco_ap, quality
 REPO = Path(__file__).resolve().parents[1]
 
 
+# Nạp công cụ theo đường dẫn repo để kiểm tra đúng module đang phát triển.
 def tool(name):
     path = REPO / "tools" / f"{name}.py"
     tree = ast.parse(path.read_text(encoding="utf-8"))
@@ -30,6 +33,7 @@ def tool(name):
     return module
 
 
+# Tạo fixture demo trong thư mục tạm, tách khỏi dữ liệu thật.
 @pytest.fixture
 def demo(tmp_path):
     root = tmp_path / "demo"
@@ -37,6 +41,7 @@ def demo(tmp_path):
     return root, run
 
 
+# Chỉ kiểm kê metadata để chứng minh tạo demo không đổi artifact có sẵn.
 def test_fixture_is_rich_deterministic_and_isolated(tmp_path, monkeypatch):
     # Inventory metadata only: never read credentials or other real artifacts.
     def inventory():
@@ -77,6 +82,7 @@ def test_fixture_is_rich_deterministic_and_isolated(tmp_path, monkeypatch):
     assert pipeline.read_timings(root / "fixture/timings.csv") == result["timing_breakdown"]["totals"]
 
 
+# Demo phải chỉ đọc, ẩn run thật và chặn truy cập ngoài phạm vi cho phép.
 def test_demo_loopback_readonly_and_real_runs_hidden(demo, monkeypatch):
     root, run = demo
     monkeypatch.setenv("ANNOTABENCH_DEMO", "1")
@@ -136,6 +142,7 @@ def test_serve_demo_env(tmp_path):
         assert Path(env["ANNOTABENCH_" + key]) == root / folder
 
 
+# Tạo fixture không được ghi đè dữ liệu đã có.
 def test_fixture_preserves_existing_data(tmp_path):
     module = tool("create_fixture")
     unrelated = tmp_path / "real"
@@ -163,6 +170,7 @@ def test_nonloopback_demo_keeps_authentication(monkeypatch):
         assert client.get("/", follow_redirects=False).status_code == 303
 
 
+# Lọc seed phải giữ bộ confidence đầy đủ dành cho AP.
 def test_prelabel_filter_keeps_full_ap_input(demo, tmp_path):
     root, _ = demo
     reference = read_json(root / "fixture/reference.json")
@@ -193,6 +201,7 @@ def test_prelabel_atomic_failure_preserves_output(dataset, tmp_path, monkeypatch
     assert not output.with_suffix(".json.tmp").exists()
 
 
+# Dựng ảnh và nhãn nhỏ cho đánh giá AI độc lập trên dữ liệu tổng hợp.
 @pytest.fixture(params=["BDD100K", "KITTI"])
 def dataset(request, tmp_path, demo):
     if request.param == "BDD100K":
@@ -212,6 +221,7 @@ def dataset(request, tmp_path, demo):
     return reference, prediction
 
 
+# Đối chiếu đầu ra đánh giá độc lập và CLI, kể cả đầu vào lỗi.
 def test_standalone_evaluation_and_cli(dataset, tmp_path):
     reference, prediction = dataset
     config = dict(data_kind="real", reference_audit_confirmed=True, tie_seeds=[17, 23])
@@ -271,6 +281,7 @@ def test_prelabel_rejects_invalid_inputs(dataset, tmp_path, bad):
     assert not output.exists()
 
 
+# Ngoại lệ hash chỉ chấp nhận khác biệt xuống dòng được cho phép.
 def test_delivery_hash_exception_accepts_crlf_only():
     module = tool("build_delivery")
     relative = "tests/test_access_hardening.py"

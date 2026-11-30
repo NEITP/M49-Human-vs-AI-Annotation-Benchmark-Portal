@@ -1,4 +1,6 @@
-"""Synthetic regression coverage for the final lock and timing provenance."""
+"""Bảo vệ khóa Final, tính toàn vẹn đầu vào và nguồn gốc timing bằng dữ liệu tổng hợp.
+
+Synthetic regression coverage for the final lock and timing provenance."""
 from copy import deepcopy
 from datetime import datetime
 from pathlib import Path
@@ -17,6 +19,7 @@ from annotabench.references import manifest_hash, revise_reference
 from test_automation import sample
 
 
+# Dựng workspace tạm đủ cấu hình, Pilot đã đánh giá và audit tổng hợp.
 @pytest.fixture
 def workspace(tmp_path, monkeypatch):
     monkeypatch.delenv("ANNOTABENCH_WORKSPACE", raising=False)
@@ -39,10 +42,12 @@ def workspace(tmp_path, monkeypatch):
     return tmp_path, reference, TestClient(api.app, raise_server_exceptions=False)
 
 
+# Gửi yêu cầu khóa qua API để kiểm tra cùng cổng xác nhận như portal.
 def lock(client, **extra):
     return client.post("/automation/final-lock", json=dict(confirmed=True, reviewer="fixture_A5", **extra))
 
 
+# Khóa phải tìm đúng workspace ngay cả khi thư mục làm việc khác.
 def test_final_lock_from_other_cwd(workspace):
     base, reference, client = workspace
     assert lock(client, notes="  Fixture pilot decision  ").status_code == 200
@@ -116,6 +121,7 @@ def test_workspace_root_precedence(workspace, monkeypatch):
     assert api.workspace_root() == Path(api.__file__).resolve().parents[2]
 
 
+# Đối chiếu lock với các đầu vào hiện hành của workspace tạm.
 def verify(base, reference):
     config = read_json(base / "configs/automation.json")
     config["weights"] = str(base / config["weights"])
@@ -123,6 +129,7 @@ def verify(base, reference):
         base / "artifacts/data/assignments.json", base / "configs/benchmark.json", base / "docs/annotation-guide.md")
 
 
+# Cho phép revision nhãn đã audit nhưng phát hiện đầu vào khóa bị đổi.
 def test_verify_all_and_audited_label_revision(workspace):
     base, reference, client = workspace
     assert lock(client).status_code == 200
@@ -186,6 +193,7 @@ def test_verify_legacy_lock(workspace, null_fields):
     verify(base, reference)
 
 
+# Tạo timing tổng hợp có danh tính và mốc thời gian để kiểm tra nguồn gốc.
 def timing_csv(path, optional=True):
     fields = ["session_id", "workflow", "active_seconds", "wall_seconds"]
     if optional:
@@ -201,6 +209,7 @@ def timing_csv(path, optional=True):
     return rows
 
 
+# Kiểm tra phân rã thời gian và từ chối timing không hợp lệ.
 @pytest.mark.parametrize("optional", [False, True])
 def test_timing_breakdown(tmp_path, optional):
     path = tmp_path / "timing.csv"
@@ -237,6 +246,7 @@ def test_invalid_timing_rejected(tmp_path, change):
         with pytest.raises(ValueError): reader(path)
 
 
+# Chuẩn bị bộ nhãn cho ba workflow nhằm kiểm tra timing khi đánh giá.
 def evaluation_inputs(reference, empty=False):
     predictions = {name: deepcopy(reference) for name in WORKFLOWS}
     for annotation in predictions["ai_prelabel"]["annotations"]:
@@ -247,6 +257,7 @@ def evaluation_inputs(reference, empty=False):
     return predictions, metadata
 
 
+# Đánh giá phải giữ đúng tài nguyên và danh tính timing.
 @pytest.mark.parametrize("empty", [False, True])
 def test_evaluate_resources_and_timing_identity(workspace, empty):
     base, reference, _ = workspace
@@ -308,6 +319,7 @@ def test_blank_optional_timing_columns(tmp_path):
     assert details["totals"] == dict(manual=1., ai_prelabel=0., ai_assisted=3.)
 
 
+# Cổng khóa phải chạy trước suy luận để tránh dùng cấu hình đã lệch.
 def test_final_main_checks_extended_lock_before_inference(workspace, monkeypatch):
     base, _, client = workspace
     assert lock(client).status_code == 200
@@ -358,6 +370,7 @@ def test_automation_evaluate_passes_timing_details(workspace, monkeypatch):
     assert captured["timings"] == captured["details"]["totals"]
 
 
+# Ghi chú trên biểu mẫu phải được đưa vào DOM bằng thao tác an toàn.
 def test_final_and_audit_forms_notes_use_safe_dom():
     script = r"""
 const fs=require('fs'), vm=require('vm'), assert=require('assert');

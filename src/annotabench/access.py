@@ -1,4 +1,7 @@
-"""Portal sessions backed by CVAT identity and an explicit local role allowlist."""
+"""Portal sessions backed by CVAT identity and an explicit local role allowlist.
+
+Quản lý phiên Portal bằng danh tính CVAT và danh sách vai trò cho phép.
+"""
 import hashlib
 import os
 from pathlib import Path
@@ -13,19 +16,23 @@ LOCK = threading.Lock()
 COOKIE = "m49_session"
 
 
+# Đọc allowlist tài khoản/vai trò; thiếu cấu hình thì không có thành viên.
 def members():
     path = Path(os.environ.get("ANNOTABENCH_ACCESS", "artifacts/automation/access.json"))
     return read_json(path)["users"] if path.is_file() else {}
 
 
+# Phân biệt chưa cấu hình đăng ký với danh sách thành viên rỗng.
 def enrollment_configured():
     return Path(os.environ.get("ANNOTABENCH_ACCESS", "artifacts/automation/access.json")).is_file()
 
 
+# Xác thực trực tiếp với CVAT rồi đối chiếu danh tính đã đăng ký.
 def login(username, password, address):
     from .automation import CVAT
     from fastapi import HTTPException
     with LOCK:
+        # Giới hạn 8 lần/phút theo địa chỉ, kể cả tài khoản không tồn tại, để giảm brute-force.
         recent = [t for t in ATTEMPTS.get(address, []) if time.monotonic()-t < 60]
         if len(recent) >= 8:
             raise HTTPException(429, "Too many login attempts; wait one minute")
@@ -34,7 +41,7 @@ def login(username, password, address):
     if not allowed:
         raise HTTPException(401, "Invalid credentials or account not enrolled")
     client = CVAT(os.environ.get("ANNOTABENCH_CVAT", "http://localhost:8080"))
-    # Never inherit an operator token when authenticating a participant.
+    # Không kế thừa token người vận hành khi xác thực người tham gia.
     client.headers = {"Accept": "application/vnd.cvat+json"}
     try:
         token = client.request("POST", "/api/auth/login", dict(username=username, password=password))["key"]
@@ -44,6 +51,7 @@ def login(username, password, address):
         raise HTTPException(401, "Invalid credentials or CVAT unavailable") from None
     if user["id"] != allowed["id"] or user["username"] != username:
         raise HTTPException(401, "Account identity does not match enrollment")
+    # A1–A4 phải chỉ có nhóm worker, không có quyền staff/superuser để tránh lộ reference.
     if allowed["role"] != "A5" and (user.get("is_superuser") or user.get("is_staff") or set(user.get("groups", [])) != {"worker"}):
         raise HTTPException(403, "Annotator must have only the CVAT worker role")
     session, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
@@ -52,10 +60,12 @@ def login(username, password, address):
         for key in list(SESSIONS):
             if SESSIONS[key]["expires"] < time.monotonic():
                 del SESSIONS[key]
+        # RAM chỉ lưu khóa hash SHA-256 của token phiên; token gốc được trả cho trình duyệt.
         SESSIONS[hashlib.sha256(session.encode()).hexdigest()] = actor
     return session, actor
 
 
+# Tra phiên còn hạn và kiểm tra lại allowlist để thu hồi/đổi vai trò có hiệu lực.
 def identity(request):
     key = hashlib.sha256(request.cookies.get(COOKIE, "").encode()).hexdigest()
     actor = SESSIONS.get(key)
@@ -67,5 +77,6 @@ def identity(request):
     return actor
 
 
+# So sánh token CSRF bằng compare_digest để hạn chế rò rỉ qua thời gian so sánh.
 def valid_csrf(request, actor):
     return secrets.compare_digest(request.headers.get("X-M49-CSRF", ""), actor["csrf"])

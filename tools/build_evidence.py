@@ -1,4 +1,5 @@
 """Offline evidence ledger and results derived exclusively from recorded JSON."""
+# Lập sổ bằng chứng từ danh sách file chỉ định; tách hash byte và JSON chuẩn hóa, không suy diễn số liệu thiếu.
 import argparse
 import json
 import re
@@ -8,6 +9,7 @@ from annotabench.data import digest, file_hash, read_json, write_json
 from annotabench.references import current_audit
 
 
+# Chặn symlink từng thành phần để không lần theo đường dẫn tới dữ liệu riêng tư.
 def _safe_path(root, relative):
     path = root / relative
     # Reject symlinks in every component rather than following links to private data.
@@ -16,6 +18,7 @@ def _safe_path(root, relative):
     return path
 
 
+# Hash byte giữ nguyên trạng file; hash JSON bỏ khác biệt trình bày. Thiếu hồ sơ hoặc audit hiện hành thì chưa sẵn sàng.
 def build_evidence_ledger(workspace, split="final", mode="preflight", run_dir=None):
     if split not in ("pilot", "final") or mode not in ("preflight", "final"):
         raise ValueError("Invalid split or mode")
@@ -74,6 +77,7 @@ def build_evidence_ledger(workspace, split="final", mode="preflight", run_dir=No
     return ledger
 
 
+# Định dạng giá trị Markdown, giữ N/A và escape ký tự phân cách bảng.
 def _value(value):
     if value is None:
         return "N/A"
@@ -82,11 +86,13 @@ def _value(value):
     return str(value).replace("|", "\\|").replace("\n", " ")
 
 
+# Dựng bảng Markdown từ tiêu đề và hàng dữ liệu đã ghi nhận.
 def _table(headers, rows):
     return ["| " + " | ".join(headers) + " |", "|" + "---|" * len(headers)] + [
         "| " + " | ".join(_value(v) for v in row) + " |" for row in rows]
 
 
+# Trình bày hash và cổng kiểm tra; đủ file không chứng nhận người đã làm thí nghiệm.
 def render_evidence_markdown(ledger):
     lines = ["# Evidence ledger", "", f"Mode: {ledger['mode']}; split: {ledger['split']}", "",
         "F-16: file_sha256 hashes exact bytes; canonical_json_sha256 uses annotabench.data.digest on parsed JSON.", ""]
@@ -100,6 +106,7 @@ def render_evidence_markdown(ledger):
     return "\n".join(lines) + "\n"
 
 
+# Chỉ lấy quality, timing, correction và provenance từ result.json đã ghi nhận.
 def render_results_markdown(result):
     lines = ["# Recorded benchmark results", "", f"run_id: {_value(result.get('run_id'))}",
              f"data_kind: {_value(result.get('data_kind'))}", "", "Source: result.json; all values below belong to this run_id.",
@@ -141,6 +148,7 @@ def render_results_markdown(result):
     return "\n".join(lines) + "\n"
 
 
+# Đọc tham số CLI và thực hiện các bước của công cụ, giữ nguyên thông báo và mã thoát.
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mode", choices=("preflight", "final"), default="preflight")

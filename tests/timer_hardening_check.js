@@ -1,11 +1,14 @@
+// Kiểm tra Timer khi khôi phục phiên, tranh chấp tab và gửi lại timing.
 const vm = require('node:vm');
 const fs = require('node:fs');
 const assert = require('node:assert/strict');
 const source = fs.readFileSync('src/annotabench/static/timer.js', 'utf8');
 const identity = fs.readFileSync('src/annotabench/static/timer-identity.js', 'utf8');
+// Tạo phiên tổng hợp để tái hiện các trạng thái đã lưu.
 function session(extra={}) {
   return {session_id:'old',annotator:'A2',workflow:'manual',block:'pilot_A2_manual',start:1000,last:1000,lastSaved:2000,active:1000,running:false,...extra};
 }
+// Giả lập DOM, đồng hồ và storage; các tab có thể dùng chung kho.
 function browser({stored=null, search='', storage=new Map(), tabId='tab-one'}={}) {
   if (stored) storage.set('annotabench-timer', JSON.stringify(stored));
   const nodes = Object.fromEntries(['start','pause','finish','annotator','block','timing-workflow','timer-status','clock'].map(id=>[id,{disabled:true,value:'',textContent:''}]));
@@ -22,6 +25,7 @@ function browser({stored=null, search='', storage=new Map(), tabId='tab-one'}={}
   return {nodes,storage,events,context,run:code=>vm.runInContext(code,context),tick(value){now=value;intervals.forEach(fn=>fn());}};
 }
 const cases = {
+// Phiên hoàn tất phải khóa thao tác pause và giữ bản ghi nguyên vẹn.
   finished() {
     const b=browser({stored:session({finishedRecord:{active_seconds:1}})});
     assert.equal(b.nodes.pause.disabled,true);
@@ -29,12 +33,14 @@ const cases = {
     assert.equal(b.run('JSON.stringify(timer)'),before);
     assert.match(b.nodes['timer-status'].textContent,/Hoàn tất/);
   },
+// Khôi phục block đã lưu và thông báo nếu URL chỉ sang block khác.
   mismatch() {
     const b=browser({stored:session(),search:'?block=pilot_A2_ai_assisted&workflow=ai_assisted'});
     assert.equal(b.run('timer.block'),'pilot_A2_manual');
     assert.match(b.nodes['timer-status'].textContent,/pilot_A2_manual/);
     assert.match(b.nodes['timer-status'].textContent,/pilot_A2_ai_assisted/);
   },
+// Tab thứ hai không được ghi đè phiên mà tab đầu đang giữ.
   tabs() {
     const storage=new Map();const first=browser({storage});first.nodes.start.onclick();
     const before=storage.get('annotabench-timer');
@@ -45,6 +51,7 @@ const cases = {
     first.events.pagehide();second.nodes.pause.onclick();
     assert.equal(second.run('timer.running'),true);
   },
+// Mất quyền sở hữu storage phải khóa thao tác và ngừng cập nhật phiên.
   storageLoss() {
     const b=browser();b.nodes.start.onclick();const before=b.storage.get('annotabench-timer');
     b.storage.set('annotabench-timer-tab',JSON.stringify({tabId:'other',heartbeat:3000}));
@@ -52,6 +59,7 @@ const cases = {
     assert.equal(b.nodes.pause.disabled,true);b.nodes.pause.onclick();
     assert.equal(b.storage.get('annotabench-timer'),before);
   },
+// Gửi lỗi rồi khôi phục phải giữ nguyên bản ghi đã chốt để gửi lại.
   async retry() {
     const b=browser();b.context.fetch=async()=>({ok:false,json:async()=>({detail:'offline'})});
     b.nodes.start.onclick();b.tick(5000);await b.nodes.finish.onclick();
@@ -62,6 +70,7 @@ const cases = {
     assert.equal(restored.nodes.pause.disabled,true);
     assert.match(restored.nodes['timer-status'].textContent,/Hoàn tất/);
   },
+// Phân biệt giãn nhịp nền với khoảng ngủ dài cần tạm dừng.
   sleep() {
     const b=browser();b.nodes.start.onclick();b.tick(4000);b.tick(64000);
     assert.equal(b.run('timer.running'),true,'background throttling must not pause');
@@ -71,10 +80,12 @@ const cases = {
     assert.match(b.nodes['timer-status'].textContent,/tạm dừng/);
     assert.ok(b.run('timer.incident'));
   },
+// Danh tính annotator phải được khóa đúng vai khi kết thúc timing.
   async worker() {
     const b=browser();vm.runInContext(identity,b.context);await new Promise(setImmediate);
     b.nodes.start.onclick();b.tick(5000);await b.nodes.finish.onclick();
     assert.equal(b.nodes.annotator.disabled,true);assert.equal(b.nodes.annotator.value,'A2');
   },
 };
+// Chạy mọi kịch bản và báo lỗi bằng mã thoát nếu có trường hợp thất bại.
 (async()=>{let failed=0;for(const [name,test] of Object.entries(cases)){try{await test();console.log('PASS '+name);}catch(e){failed++;console.error('FAIL '+name+': '+e.message);}}if(failed)process.exitCode=1;})()

@@ -1,6 +1,9 @@
+"""Cấu hình fixture chung để tách kiểm thử chức năng khỏi kiểm thử xác thực."""
+
 import pytest
 
 
+# Giả lập vai quản lý cho test cũ; riêng nhóm phân quyền dùng xác thực thật.
 @pytest.fixture(autouse=True)
 def existing_api_tests_use_manager(monkeypatch, request, tmp_path):
     """Legacy functional tests use an explicit manager; access tests use real auth."""

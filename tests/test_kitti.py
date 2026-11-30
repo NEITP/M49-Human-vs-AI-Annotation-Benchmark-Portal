@@ -1,4 +1,6 @@
-"""KITTI conversion contracts, using only tiny generated images and labels."""
+"""Bảo vệ chuyển đổi KITTI bằng ảnh và nhãn nhỏ được tạo trong kiểm thử.
+
+KITTI conversion contracts, using only tiny generated images and labels."""
 from copy import deepcopy
 import subprocess
 import sys
@@ -11,10 +13,12 @@ from annotabench.data import CLASSES, WORKFLOWS, file_hash, read_json, validate
 from annotabench.pipeline import assignments, evaluate_run, prepare_kitti
 
 
+# Tạo một dòng nhãn KITTI với lớp và hộp có thể tùy chỉnh.
 def label(kind="Car", box=(1, 2, 15, 12)):
     return f"{kind} 0.25 1 -1 {' '.join(map(str, box))} 1 2 3 4 5 6 0"
 
 
+# Ghi cặp ảnh và nhãn tổng hợp trong thư mục tạm.
 def sample(root, stem="000001", lines=None, extension=".png"):
     labels, images = root / "label_2", root / "image_2"
     labels.mkdir(exist_ok=True, parents=True)
@@ -25,6 +29,7 @@ def sample(root, stem="000001", lines=None, extension=".png"):
     return labels, images
 
 
+# Gọi converter rồi đọc các split để đối chiếu nội dung.
 def convert(root, **kwargs):
     paths = prepare_kitti(root / "label_2", root / "image_2", root / "out",
                           pilot_count=kwargs.pop("pilot_count", 1),
@@ -32,6 +37,7 @@ def convert(root, **kwargs):
     return {split: read_json(path) for split, path in paths.items()}
 
 
+# Kiểm tra ánh xạ lớp, checksum và chia Pilot/Final tái lập không giao nhau.
 def test_mapping_manifest_and_deterministic_disjoint_splits(tmp_path):
     for index in reversed(range(8)):
         sample(tmp_path, f"{index:06}", [label(k) for k in
@@ -66,6 +72,7 @@ def test_mapping_manifest_and_deterministic_disjoint_splits(tmp_path):
         assert "iscrowd" in " ".join(info["limitations"])
 
 
+# Chính sách Van và DontCare phải tường minh trước bước lấy mẫu.
 @pytest.mark.parametrize("policy,category", [("exclude", None), ("car", 1), ("truck", 2)])
 def test_explicit_van_policies(tmp_path, policy, category):
     sample(tmp_path, lines=[label("Van")])
@@ -102,6 +109,7 @@ def test_dontcare_kept_or_skipped_before_sampling(tmp_path):
         convert(tmp_path, pilot_count=2, skip_dontcare_images=True)
 
 
+# Bảo toàn tọa độ lẻ và cắt hộp đúng biên khi chỉ tạo Final.
 def test_final_only_and_fractional_clipping(tmp_path):
     sample(tmp_path, lines=[label(box=(-0.5, -2, 21, 17)), label(box=(0.25, 1.5, 19.75, 15.5))])
     data = convert(tmp_path, pilot_count=0, final_count=1)
@@ -116,6 +124,7 @@ def test_final_only_and_fractional_clipping(tmp_path):
     assert final["info"]["conversion_stats"]["clipped_boxes"] == 1
 
 
+# Từ chối hình học, dòng nhãn và ảnh không thể ánh xạ an toàn.
 @pytest.mark.parametrize("box", [(21, 1, 30, 10), (-5, 1, -1, 10), (1, 17, 5, 20),
     (2, 2, 2, 4), (3, 2, 1, 4), (1, 4, 5, 4),
     (float("nan"), 1, 5, 6), (1, float("inf"), 5, 6),
@@ -153,6 +162,7 @@ def test_missing_and_unreadable_images_and_blank_rows(tmp_path):
         convert(tmp_path, pilot_count=2)
 
 
+# Kiểm tra CLI KITTI xuyên suốt từ chuẩn bị tới phân công và đánh giá.
 def test_cli_assign_and_evaluate_end_to_end(tmp_path):
     for index in range(12):
         sample(tmp_path, f"{index:06}", [label("Car"), label("Truck"), label("Pedestrian")])

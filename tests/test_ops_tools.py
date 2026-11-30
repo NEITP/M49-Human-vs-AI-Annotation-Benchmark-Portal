@@ -1,4 +1,6 @@
-"""Offline operational tools: scientific gates, provenance and delivery safety."""
+"""Bảo vệ cổng khoa học, nguồn gốc bằng chứng và an toàn gói bàn giao ngoại tuyến.
+
+Offline operational tools: scientific gates, provenance and delivery safety."""
 from copy import deepcopy
 import hashlib
 import importlib.util
@@ -16,6 +18,7 @@ from annotabench.data import CLASSES, digest, file_hash, write_json
 ROOT = Path(__file__).resolve().parents[1]
 
 
+# Nạp công cụ trực tiếp từ repo để kiểm tra đúng phiên bản hiện hành.
 def load(name):
     spec = importlib.util.spec_from_file_location(name, ROOT / "tools" / f"{name}.py")
     module = importlib.util.module_from_spec(spec)
@@ -28,6 +31,7 @@ evidence = load("build_evidence")
 delivery = load("build_delivery")
 
 
+# Tạo reference và dự đoán tổng hợp có nhiều mức confidence.
 @pytest.fixture
 def datasets():
     reference = dict(info={"split": "pilot"}, categories=[dict(id=i, name=n) for i, n in enumerate(CLASSES, 1)],
@@ -39,6 +43,7 @@ def datasets():
     return reference, prelabel
 
 
+# Chạy CLI trong tiến trình con và trả lỗi thật nếu lệnh thất bại.
 def cli(script, *args):
     completed = subprocess.run([sys.executable, str(ROOT / "tools" / script), *map(str, args)],
                                capture_output=True, text=True)
@@ -46,6 +51,7 @@ def cli(script, *args):
     return completed
 
 
+# Kiểm tra phân tích ngưỡng Pilot cùng các trường hợp đầu vào bị chặn.
 def test_sweep(datasets):
     ref, pred = datasets
     original = deepcopy(pred)
@@ -103,6 +109,7 @@ def test_pilot_cli(tmp_path, datasets):
     assert "| Threshold |" in (tmp_path / "out.md").read_text()
 
 
+# Dựng bộ bằng chứng tổng hợp tối thiểu cho kiểm tra preflight.
 def populate_evidence(root, ref, split="final"):
     missing = evidence.build_evidence_ledger(root, split)["checks"]["missing_required"]
     for name in missing:
@@ -125,6 +132,7 @@ def test_missing_evidence(tmp_path):
     assert not report["files"]
 
 
+# Công cụ bằng chứng chỉ đọc mục cho phép và bỏ qua dữ liệu riêng.
 @pytest.mark.parametrize("split", ["pilot", "final"])
 def test_complete_evidence_ignores_private(tmp_path, datasets, monkeypatch, split):
     ref, _ = datasets
@@ -154,6 +162,7 @@ def test_complete_evidence_ignores_private(tmp_path, datasets, monkeypatch, spli
     assert not evidence.build_evidence_ledger(tmp_path, split)["checks"]["ready_for_evaluation"]
 
 
+# Tạo kết quả tổng hợp có provenance để thử sổ tổng hợp Final.
 def recorded_result(ref):
     return dict(run_id="a" * 64, data_kind="synthetic_fixture", provenance={"reference": digest(ref)},
         metrics={"manual": dict(overall=dict(precision=.75, recall=.5, f1=.6, matched_iou=.8),
@@ -208,6 +217,7 @@ def test_bad_final_run(tmp_path, case):
         evidence.build_evidence_ledger(tmp_path, mode="final", run_dir=None if case == "no_run" else run)
 
 
+# Gói bàn giao phải có manifest checksum và giới hạn nội dung được lấy.
 def test_delivery_manifest(tmp_path):
     root = tmp_path / "workspace"
     for path in ("src/code.py", "docs/report.md", "README.md", "artifacts/ignored.txt",
@@ -233,6 +243,7 @@ def test_delivery_manifest(tmp_path):
             assert archive.read(name) == (root / name).read_bytes()
 
 
+# Tên file bị cấm phải bị loại trước khi đọc nội dung.
 @pytest.mark.parametrize("name", [".cvat-session.json", ".team-credentials.json", "PRIVATE_REMINDERS.md",
                                   "private-access.json", ".env", "secret.PEM", "secret.key"])
 def test_forbidden_names_no_read(tmp_path, monkeypatch, name):
@@ -249,6 +260,7 @@ def test_forbidden_names_no_read(tmp_path, monkeypatch, name):
     assert not list(tmp_path.glob("*.tmp"))
 
 
+# Mẫu nhạy cảm tổng hợp dùng thử bộ quét, không lấy thông tin thật.
 def sensitive_examples():
     return ["host." + "tail12ab34.ts.net", "C:" + "\\Users\\alice\\repo",
             "Authorization:" + " Token secret123", "sessionid=" + "abcdefgh123",
@@ -281,11 +293,13 @@ def test_delivery_cli(tmp_path):
     assert (tmp_path / "out.zip").is_file()
 
 
+# Quét và đóng gói repo hiện hành để phát hiện nội dung không được bàn giao.
 def test_repo_delivery_clean(tmp_path):
     stats = delivery.build_delivery_zip(ROOT, tmp_path / "repo-check.zip")
     assert stats["file_count"] > 30
 
 
+# Ngoại lệ fixture tổng hợp chỉ hợp lệ với đúng nội dung đã ghim hash.
 def test_cookie_fixture_exception_is_content_pinned():
     path = ROOT / "tests/test_access_hardening.py"
     data = path.read_bytes()
@@ -308,6 +322,7 @@ def test_duplicate_reports_and_non_json_run(tmp_path):
         delivery.build_delivery_zip(tmp_path, tmp_path / "out.zip", include_runs=[run])
 
 
+# Lỗi đóng gói phải giữ đầu ra cũ và từ chối nguồn symlink.
 def test_failed_pack_preserves_existing_output(tmp_path):
     output = tmp_path / "out.zip"
     output.write_bytes(b"previous delivery")

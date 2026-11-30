@@ -75,7 +75,7 @@ Thực hiện sau khi người phụ trách cho phép các thao tác tài khoả
 python tools/build_delivery.py --workspace . --output delivery.zip --include-file START_HERE.txt
 ```
 
-File thêm tường minh cũng phải vượt kiểm tra tên/nội dung; gói đặt file đó tại `delivery_reports/START_HERE.txt`. `SHA256SUMS.json` ở gốc repo là bản chụp lịch sử đợt đầu 27/11, không đại diện mã hiện tại. Xem quy trình, cờ công cụ và bằng chứng ở [docs/automation.md](docs/automation.md).
+File thêm tường minh cũng phải vượt kiểm tra tên/nội dung; gói đặt file đó tại `delivery_reports/START_HERE.txt`. Xem quy trình, cờ công cụ và bằng chứng ở [docs/automation.md](docs/automation.md).
 
 ## Docker, Giấy phép & Tài liệu quan trọng
 
@@ -90,5 +90,7 @@ File thêm tường minh cũng phải vượt kiểm tra tên/nội dung; gói �
 - [docs/validation.md](docs/validation.md): kiểm chứng mới và lịch sử bàn giao.
 - [docs/acceptance.md](docs/acceptance.md): checklist ban đầu; đối chiếu cập nhật ở validation.
 - [docs/references.md](docs/references.md): nguồn chính thức.
+- [docs/PROJECT_STRUCTURE_BE_FE.md](docs/PROJECT_STRUCTURE_BE_FE.md): bản đồ thư mục Backend/Frontend/yêu cầu bài và hướng dẫn vị trí cần sửa.
+- [docs/LICENSE_VI.md](docs/LICENSE_VI.md): bản dịch tiếng Việt tham khảo cho giấy phép MIT & điều khoản bên thứ ba.
 
-Bộ Word/PPT và `docs/pytest-result.txt` giữ nguyên bằng chứng MVP 27/11/2026; các lựa chọn buildless/run JSON thay React/Recharts/SQLite là quyết định kỹ thuật, không phải số liệu thực nghiệm.
+Các lựa chọn buildless/run JSON thay React/Recharts/SQLite là quyết định kỹ thuật, không phải số liệu thực nghiệm.

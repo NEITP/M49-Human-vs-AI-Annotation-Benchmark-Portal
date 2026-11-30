@@ -1,14 +1,19 @@
-"""Immutable reference revisions; image/taxonomy identity stays independent of labels."""
+"""Immutable reference revisions; image/taxonomy identity stays independent of labels.
+
+Quản lý revision tham chiếu bất biến theo hash, tách danh tính ảnh khỏi nội dung nhãn.
+"""
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 from .data import digest, read_json, validate, write_json
 
 
+# Hash ảnh/metadata/taxonomy độc lập nhãn để sửa nhãn mà giữ nguyên danh tính thí nghiệm.
 def manifest_hash(reference):
     return digest(dict(images=reference["images"], categories=reference["categories"]))
 
 
+# Chỉ nhận audit xác nhận đúng hash revision; hỗ trợ con trỏ cũ nếu còn khớp.
 def current_audit(folder, reference):
     """Content-addressed audit is authoritative; support legacy pointer if matching."""
     key = digest(reference)
@@ -20,6 +25,7 @@ def current_audit(folder, reference):
     return None
 
 
+# Lưu theo hash bằng chế độ tạo mới; phát hiện bản lưu bị sửa thay vì ghi đè.
 def archive_reference(folder, reference):
     validate(reference)
     key = digest(reference)
@@ -35,6 +41,7 @@ def archive_reference(folder, reference):
     return key
 
 
+# Giữ manifest ảnh/taxonomy; lưu bản cũ và mới, revision mới cần audit lại.
 def revise_reference(current_path, candidate_path, folder, reviewer, notes):
     if not reviewer.strip() or not notes.strip():
         raise ValueError("Reviewer and revision notes required")

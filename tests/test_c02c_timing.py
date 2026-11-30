@@ -1,3 +1,5 @@
+"""Bảo vệ cổng timing đo theo block và khóa ghi sau khi đánh giá."""
+
 import csv
 import subprocess
 import sys
@@ -13,6 +15,7 @@ from annotabench.data import read_json, write_json
 from test_automation import sample
 
 
+# Dựng đầu vào đánh giá cô lập với CVAT và audit giả.
 @pytest.fixture
 def evaluation(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
@@ -39,6 +42,7 @@ def evaluation(tmp_path, monkeypatch):
     return root, plan
 
 
+# Tạo CSV timing tổng hợp; cho phép biến đổi hàng để thử dữ liệu lỗi.
 def timing_csv(root, plan, changes=None):
     rows = [dict(session_id=str(i), annotator=s['annotator'], workflow=s['workflow'],
                  block=s['block'], active_seconds=1, wall_seconds=2) for i, s in enumerate(plan)]
@@ -50,6 +54,7 @@ def timing_csv(root, plan, changes=None):
         writer.writerows(rows)
 
 
+# Thiếu timing phải cập nhật trạng thái chờ và chỉ rõ block còn thiếu.
 @pytest.mark.parametrize('present', [False, True, 'zero'])
 def test_missing_timing_updates_status(evaluation, present):
     root, plan = evaluation
@@ -64,6 +69,7 @@ def test_missing_timing_updates_status(evaluation, present):
     assert status['missing_blocks'] == sorted(s['block'] for s in (plan[-1:] if present else plan))
 
 
+# Dữ liệu timing sai phải bị từ chối dù mới thu được một phần.
 @pytest.mark.parametrize('corruption, message', [
     (lambda rows: rows[0].update(annotator='A9'), 'assignment'),
     (lambda rows: rows[1].update(session_id=rows[0]['session_id']), 'Duplicate session'),
@@ -76,6 +82,7 @@ def test_invalid_partial_timing_still_fails_closed(evaluation, corruption, messa
         automation.main()
 
 
+# Sau đánh giá, yêu cầu timing không được làm đổi dữ liệu đã dùng.
 @pytest.mark.parametrize('existing', [False, True])
 def test_evaluated_split_rejects_timing_without_writes(tmp_path, monkeypatch, existing):
     monkeypatch.setattr(api, 'AUTOMATION', tmp_path)
@@ -94,5 +101,6 @@ def test_evaluated_split_rejects_timing_without_writes(tmp_path, monkeypatch, ex
     assert {p.relative_to(root): p.read_bytes() for p in root.rglob('*') if p.is_file() and p.name != 'status.json'} == before
 
 
+# Chạy kịch bản Timer trong Node VM để kiểm tra khôi phục và khóa tab.
 def test_timer_hardening():
     subprocess.run(['node', 'tests/timer_hardening_check.js'], check=True, capture_output=True, text=True, encoding='utf-8')

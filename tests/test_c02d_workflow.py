@@ -1,3 +1,5 @@
+"""Bảo vệ thứ tự workflow, sức khỏe watcher và snapshot thu bài sớm."""
+
 import asyncio
 import importlib.util
 import subprocess
@@ -16,6 +18,7 @@ from annotabench.data import digest, read_json, write_json
 from test_automation import sample
 
 
+# Dựng portal tạm có hai split và thứ tự block theo vai.
 @pytest.fixture
 def portal(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
@@ -31,6 +34,7 @@ def portal(tmp_path, monkeypatch):
     return TestClient(api.app)
 
 
+# Thứ tự block và phạm vi nhìn thấy phải theo phân công của từng vai.
 @pytest.mark.parametrize('role,expected', [
     ('A1', [('A1', 'manual', 1), ('A1', 'ai_assisted', 2)]),
     ('A2', [('A2', 'ai_assisted', 1), ('A2', 'manual', 2)]),
@@ -76,6 +80,7 @@ def test_watcher_health_is_manager_only(portal, monkeypatch, record, health):
     assert all('watcher' not in g for g in portal.get('/automation/status').json().values())
 
 
+# Giả lập chỉ một phần task đã hoàn tất để kiểm tra thu bài tăng dần.
 class PartialCVAT:
     def __init__(self, completed=True):
         self.completed = completed
@@ -89,6 +94,7 @@ class PartialCVAT:
         return self.annotations
 
 
+# Chuẩn bị thu bài một phần mà không cần CVAT thật.
 def partial_collection(tmp_path, completed=True):
     reference, assignment = sample()
     plan = automation.task_plan(reference, assignment, 'pilot')[:2]
@@ -96,6 +102,7 @@ def partial_collection(tmp_path, completed=True):
     return PartialCVAT(completed), reference, plan, state, tmp_path / 'submissions'
 
 
+# Chụp task hoàn tất sớm và phát hiện chỉnh sửa sau snapshot.
 def test_completed_task_snapshot_before_other_submissions(tmp_path):
     args = partial_collection(tmp_path)
     client, _, plan, _, output = args
@@ -135,6 +142,7 @@ def test_missing_reference_returns_404(portal):
     assert result.json()['detail'] == 'Reference file not prepared'
 
 
+# Chặn đường dẫn đăng ký đã chuẩn hóa trước khi gửi tới upstream.
 @pytest.mark.parametrize('path', ['//api/auth/register', '/API/auth/register/'])
 def test_gateway_normalizes_registration_before_upstream(monkeypatch, path):
     monkeypatch.setenv('ANNOTABENCH_CVAT_PUBLIC', 'https://cvat.example.test')
@@ -149,6 +157,7 @@ def test_gateway_normalizes_registration_before_upstream(monkeypatch, path):
     assert result.status_code == 403
 
 
+# Giới hạn log và bảo đảm import script không tự khởi chạy watcher.
 def test_log_rotation_is_bounded_and_import_safe(tmp_path):
     path = Path(__file__).resolve().parents[1] / 'tools/watch_workflow.py'
     spec = importlib.util.spec_from_file_location('c02d_watcher', path)
@@ -195,6 +204,7 @@ setImmediate(()=>{
     subprocess.run(['node', '-e', script, str(path)], check=True, capture_output=True, text=True)
 
 
+# Ghi kế hoạch và danh sách việc phải nguyên tử để giữ đầu ra cũ khi lỗi.
 @pytest.mark.parametrize('failure', [None, 'plan', 'worklist'])
 def test_main_atomic_plan_and_worklist_preserve_old_outputs(tmp_path, monkeypatch, failure):
     monkeypatch.chdir(tmp_path)

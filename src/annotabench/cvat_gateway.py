@@ -2,6 +2,7 @@
 
 Origin is validated before rewriting to the fixed localhost upstream. This does
 not authenticate users: CVAT still authenticates and authorizes every request.
+Chuyển tiếp CVAT qua HTTPS công khai tới loopback; CVAT vẫn xác thực và phân quyền.
 """
 import json
 import os
@@ -15,6 +16,7 @@ from fastapi.responses import Response
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
 
+# Yêu cầu origin HTTPS tường minh, không chứa tài khoản hoặc đường dẫn.
 def public_origin():
     value = os.environ["ANNOTABENCH_CVAT_PUBLIC"].rstrip("/")
     parsed = urlsplit(value)
@@ -23,6 +25,7 @@ def public_origin():
     return value
 
 
+# Đổi link localhost trong JSON lồng nhau và redirect sang public origin.
 def rewrite_links(value, origin):
     if isinstance(value, dict):
         return {k: rewrite_links(v, origin) for k,v in value.items()}
@@ -34,9 +37,11 @@ def rewrite_links(value, origin):
     return value
 
 
+# Kiểm tra Origin trước khi viết lại header tới upstream cố định; CVAT vẫn tự phân quyền.
 @app.api_route("/{path:path}", methods=["GET","HEAD","POST","PUT","PATCH","DELETE","OPTIONS"])
 async def proxy(path: str, request: Request):
     origin = public_origin()
+    # L11: chuẩn hóa dấu /, chữ hoa và dấu / cuối để không lách chặn đăng ký (403).
     if re.sub(r"/+", "/", request.url.path).rstrip("/").lower() == "/api/auth/register":
         return Response("Registration is managed by A5", status_code=403)
     if request.method not in ("GET", "HEAD", "OPTIONS"):
@@ -49,6 +54,7 @@ async def proxy(path: str, request: Request):
     } and not k.lower().startswith("x-forwarded-")}
     cookies = SimpleCookie()
     cookies.load(headers.pop("cookie", ""))
+    # Cookie m49_ thuộc Portal, không chuyển sang CVAT; chiều phản hồi cũng được tách bên dưới.
     for name in list(cookies):
         if name.startswith("m49_"):
             del cookies[name]

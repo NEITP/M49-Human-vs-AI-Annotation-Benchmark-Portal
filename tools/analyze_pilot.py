@@ -1,4 +1,5 @@
 """Offline pilot threshold diagnostics; never select thresholds on final by default."""
+# Phân tích ngưỡng ngoại tuyến từ snapshot; mặc định chặn sweep Final để tránh chọn lại ngưỡng hậu nghiệm.
 import argparse
 import math
 from pathlib import Path
@@ -8,6 +9,7 @@ from annotabench.evaluation import correction, quality
 from annotabench.pipeline import filter_predictions
 
 
+# Kiểm tra đầu vào và thống kê theo ngưỡng; --allow-posthoc-analysis chỉ mở phân tích hậu nghiệm Final có chủ đích.
 def analyze_pilot(reference, prelabel, thresholds=(.05, .10, .15, .20, .25, .30, .35, .40, .50),
                   assisted=None, allow_posthoc_analysis=False):
     if reference.get("info", {}).get("split") == "final" and not allow_posthoc_analysis:
@@ -43,6 +45,7 @@ def analyze_pilot(reference, prelabel, thresholds=(.05, .10, .15, .20, .25, .30,
     return report
 
 
+# Chuyển báo cáo thành bảng Markdown, giữ N/A khi giá trị không xác định.
 def render_pilot_markdown(report):
     lines = ["# Pilot threshold diagnostics", "", f"Split: {report['split']}",
              f"Reference canonical JSON SHA256: {report['reference_sha256']}",
@@ -58,6 +61,7 @@ def render_pilot_markdown(report):
     return "\n".join(lines) + "\n"
 
 
+# Đọc tham số CLI và thực hiện các bước của công cụ, giữ nguyên thông báo và mã thoát.
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("reference", "prelabel", "output-json", "output-md"):

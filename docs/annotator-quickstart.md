@@ -14,13 +14,15 @@ Chỉ dùng địa chỉ `<portal-url>` và `<cvat-url>` do A5 gửi riêng. Quy
 
 **Bước 4 — Lưu, nộp CVAT, kết thúc Timer.** Lưu CVAT (**Save / Ctrl+S**), rồi đánh dấu hoàn thành (**State = completed / Finish the job**, tùy phiên bản CVAT). **Không sửa lại job đã `completed`**: watcher chụp snapshot sớm `task_snapshots` khi quan sát task đã hoàn thành; sửa bài đã nộp sẽ bị từ chối/cảnh báo khi thu bài. Về timer, bấm **“Hoàn tất và tải CSV”**; chờ đúng thông báo **“Đã lưu session trên máy chủ, tự gộp CSV và tải bản sao. Có thể đóng tab này.”** Giữ file `timing-<session_id>.csv` để đối chiếu.
 
-| Sự cố | Cách xử lý ngay |
-|---|---|
+
+| Sự cố                                                               | Cách xử lý ngay                                                                                                                                                                                                                               |
+| ------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Hết phiên khi hoàn tất: “Phiên đã hết hạn. Dữ liệu timer được giữ.” | **Không đóng timer**. Bấm **“Đăng nhập trong tab mới, rồi thử lưu lại”**, đăng nhập đúng tài khoản, về timer bấm **“Hoàn tất và tải CSV”** lại. Gửi lại cùng `session_id` không tạo dòng trùng; **“Tiếp tục”** bị khóa khi phiên đã kết thúc. |
-| Mất mạng/máy chủ tạm ngắt khi lưu | CSV đã được tải về; phiên đã kết thúc được giữ. Có mạng thì bấm **“Hoàn tất và tải CSV”** lại hoặc gửi `timing-*.csv` cho A5; không tự sửa số thời gian. |
-| Lỡ mở hai tab timer | Đóng tab dư, tiếp tục ở tab đang giữ khóa. |
-| URL block mới nhưng cảnh báo “khác block trên URL” | Đang khôi phục phiên cũ: hoàn tất/lưu phiên cũ trước, rồi mở block mới từ Workflow. |
-| Tải lại trang/máy tắt đột ngột | Mở lại đúng trang timer; phiên tự khôi phục ở trạng thái tạm dừng. Kiểm tra đồng hồ rồi bấm **“Tiếp tục”**; nếu đã xong bấm **“Hoàn tất và tải CSV”**. Phiên đã kết thúc chưa gửi chỉ được gửi lại. |
+| Mất mạng/máy chủ tạm ngắt khi lưu                                   | CSV đã được tải về; phiên đã kết thúc được giữ. Có mạng thì bấm **“Hoàn tất và tải CSV”** lại hoặc gửi `timing-*.csv` cho A5; không tự sửa số thời gian.                                                                                      |
+| Lỡ mở hai tab timer                                                 | Đóng tab dư, tiếp tục ở tab đang giữ khóa.                                                                                                                                                                                                    |
+| URL block mới nhưng cảnh báo “khác block trên URL”                  | Đang khôi phục phiên cũ: hoàn tất/lưu phiên cũ trước, rồi mở block mới từ Workflow.                                                                                                                                                           |
+| Tải lại trang/máy tắt đột ngột                                      | Mở lại đúng trang timer; phiên tự khôi phục ở trạng thái tạm dừng. Kiểm tra đồng hồ rồi bấm **“Tiếp tục”**; nếu đã xong bấm **“Hoàn tất và tải CSV”**. Phiên đã kết thúc chưa gửi chỉ được gửi lại.                                           |
+
 
 ## Phần 2 — Checklist vận hành & nghiệm thu cho A5
 

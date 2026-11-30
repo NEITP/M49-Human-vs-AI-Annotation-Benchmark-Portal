@@ -1,3 +1,4 @@
+"""Cung cấp API Portal, phân quyền, timing, audit tham chiếu và khóa Final."""
 import os
 import re
 import csv
@@ -25,6 +26,7 @@ AUTOMATION = Path(os.environ.get("ANNOTABENCH_AUTOMATION", "artifacts/automation
 TIMING_LOCK = threading.Lock()
 
 
+# Xác định gốc workspace để đọc cấu hình và hash đầu vào thí nghiệm.
 def workspace_root():
     configured = os.environ.get("ANNOTABENCH_WORKSPACE")
     if configured:
@@ -34,6 +36,7 @@ def workspace_root():
     return Path(__file__).resolve().parents[2]
 
 
+# Chỉ cấp quyền xem --demo khi bật chế độ, kết nối loopback và không có x-forwarded-for.
 def is_demo_request(request):
     return (os.environ.get("ANNOTABENCH_DEMO") == "1"
             and request.client is not None
@@ -41,13 +44,14 @@ def is_demo_request(request):
             and "x-forwarded-for" not in request.headers)
 
 
+# RBAC fail-closed: thiếu phiên bị chặn; A1–A4 chỉ dùng allowlist, phần còn lại dành cho A5.
 @app.middleware("http")
 async def access_control(request, call_next):
     path = request.url.path
     public = {"/health", "/login.html", "/login.js", "/style.css", "/auth/login"}
     demo = is_demo_request(request)
     if demo:
-        # Include public login: a synthetic preview must never contact CVAT to write.
+        # Demo chỉ đọc, kể cả route login công khai, để không phát sinh ghi qua CVAT.
         if request.method not in ("GET", "HEAD", "OPTIONS"):
             return JSONResponse({"detail": "Demo mode is read-only"}, status_code=403)
         if (path == "/automation/reference" or path.startswith("/automation/reference/")
@@ -55,6 +59,7 @@ async def access_control(request, call_next):
             return JSONResponse({"detail": "Reference endpoints disabled in demo mode"}, status_code=403)
         request.state.actor = {"id": 0, "username": "demo_viewer", "role": "A5", "csrf": ""}
     if request.method not in ("GET", "HEAD", "OPTIONS"):
+        # Origin được gửi lên phải khớp Portal; thao tác ghi có phiên còn phải qua CSRF bên dưới.
         origin = request.headers.get("origin")
         if origin and origin != str(request.base_url).rstrip("/"):
             return JSONResponse({"detail": "Cross-origin write rejected"}, status_code=403)
@@ -77,6 +82,7 @@ async def access_control(request, call_next):
     return response
 
 
+# Tạo cookie HttpOnly/SameSite strict sau xác thực CVAT; Secure khi dùng HTTPS.
 @app.post("/auth/login")
 def sign_in(payload: dict, request: Request, response: Response):
     username, password = payload.get("username"), payload.get("password")
@@ -87,11 +93,13 @@ def sign_in(payload: dict, request: Request, response: Response):
     return {key: actor[key] for key in ("username", "role", "csrf")}
 
 
+# Trả danh tính phiên và URL CVAT cho giao diện làm bài.
 @app.get("/auth/me")
 def whoami(request: Request):
     return dict({key: request.state.actor[key] for key in ("username", "role", "csrf")}, cvat_url=os.environ.get("ANNOTABENCH_CVAT_PUBLIC", "http://localhost:8080"))
 
 
+# Thu hồi phiên trong RAM và xóa cookie trình duyệt.
 @app.post("/auth/logout")
 def sign_out(request: Request, response: Response):
     import hashlib
@@ -100,6 +108,7 @@ def sign_out(request: Request, response: Response):
     return {"status": "signed_out"}
 
 
+# Chỉ nhận run ID dạng hash; demo chỉ đọc synthetic_fixture để cách ly dữ liệu thật.
 def run_folder(run_id):
     if not re.fullmatch(r"[a-f0-9]{64}", run_id):
         raise HTTPException(404, "Unknown run")
@@ -112,6 +121,7 @@ def run_folder(run_id):
     return path
 
 
+# Cung cấp trạng thái phục vụ và thông tin kết nối công khai.
 @app.get("/health")
 def health(request: Request):
     return {"status":"ok", "request_scheme": request.url.scheme,
@@ -119,6 +129,7 @@ def health(request: Request):
             "cvat_public_origin": os.environ.get("ANNOTABENCH_CVAT_PUBLIC", "http://localhost:8080").rstrip("/")}
 
 
+# A1–A4 chỉ thấy task của mình; A5 xem thêm watcher, audit và cấu hình Pilot.
 @app.get("/automation/status")
 def automation_status(request: Request):
     result = {}
@@ -174,6 +185,7 @@ def automation_status(request: Request):
     return result
 
 
+# Nhận timing đúng block/vai trò; UUID không được dùng lại với nội dung khác.
 @app.post("/automation/timings")
 def record_timing(row: dict, request: Request):
     fields = ["session_id", "annotator", "workflow", "block", "active_seconds", "wall_seconds"]
@@ -197,6 +209,7 @@ def record_timing(row: dict, request: Request):
     if selected is None:
         raise HTTPException(422, "Session must match a CVAT block from the workflow page")
     with TIMING_LOCK:
+        # Sau evaluated trả 409, giữ timing đã dùng cho kết quả có thể tái lập.
         status_path = selected / "status.json"
         if status_path.is_file() and read_json(status_path).get("status") == "evaluated":
             raise HTTPException(409, "Timing is locked after split evaluation; existing timings preserved")
@@ -217,6 +230,7 @@ def record_timing(row: dict, request: Request):
     return {"status": "saved", "session_id": session_id}
 
 
+# Cấp nhãn tham chiếu cho A5 qua middleware, tránh rò rỉ tới annotator.
 @app.get("/automation/reference/{split}")
 def reference_for_manager(split: str):
     if split not in ("pilot", "final"):
@@ -228,6 +242,7 @@ def reference_for_manager(split: str):
     return dict(reference=reference, reference_sha256=digest(reference))
 
 
+# Phục vụ ảnh audit trong thư mục cho phép, chặn đường dẫn vượt ra ngoài.
 @app.get("/automation/reference/{split}/{image_id}/file")
 def reference_image(split: str, image_id: int):
     reference = reference_for_manager(split)["reference"]
@@ -240,6 +255,7 @@ def reference_image(split: str, image_id: int):
     return FileResponse(path)
 
 
+# Ghi xác nhận của người quản lý đúng hash revision; không ký audit thay con người.
 @app.post("/automation/audit/{split}")
 def confirm_reference_audit(split: str, payload: dict, request: Request):
     if split not in ("pilot", "final"):
@@ -266,6 +282,7 @@ def confirm_reference_audit(split: str, payload: dict, request: Request):
     return {"status": "audit_recorded"}
 
 
+# Chỉ khóa khi Pilot đã đánh giá và audit còn hiệu lực; đóng băng cấu hình/model/manifest.
 @app.post("/automation/final-lock")
 def lock_final(payload: dict, request: Request):
     status_path = AUTOMATION / "pilot/status.json"
@@ -310,6 +327,7 @@ def lock_final(payload: dict, request: Request):
     final_reference_path = AUTOMATION.parent / "data/final.reference.json"
     assignments_path = AUTOMATION.parent / "data/assignments.json"
     guide_path = base / "docs/annotation-guide.md"
+    # Hash mở rộng ngăn đổi assignment, hướng dẫn hoặc manifest sau khi duyệt Pilot.
     lock = dict(inference=config["inference"], weights=str(weights_value), checkpoint_sha256=file_hash(weights_path),
                 pilot_reviewed_by=request.state.actor["username"], pilot_reviewed_by_id=request.state.actor["id"],
                 notes=str(payload.get("notes", "")).strip(), pilot_run=pilot_run,
@@ -324,6 +342,7 @@ def lock_final(payload: dict, request: Request):
     return {"status": "final_locked", "inference": lock["inference"]}
 
 
+# Liệt kê run có ID hợp lệ; demo chỉ hiển thị dữ liệu tổng hợp.
 @app.get("/runs")
 def list_runs():
     paths = sorted(ROOT.glob("*/result.json")) if ROOT.exists() else []
@@ -333,16 +352,19 @@ def list_runs():
     return runs
 
 
+# Đọc kết quả đã lưu sau kiểm tra run và loại dữ liệu.
 @app.get("/runs/{run_id}/metrics")
 def metrics(run_id: str):
     return read_json(run_folder(run_id) / "result.json")
 
 
+# Cung cấp manifest ảnh của run để giao diện chọn ảnh.
 @app.get("/runs/{run_id}/images")
 def images(run_id: str):
     return read_json(run_folder(run_id) / "reference.json")["images"]
 
 
+# Trả lớp phủ reference và ba workflow cho một ảnh; middleware bảo vệ quyền xem.
 @app.get("/runs/{run_id}/images/{image_id}")
 def detail(run_id: str, image_id: int):
     folder = run_folder(run_id)
@@ -353,6 +375,7 @@ def detail(run_id: str, image_id: int):
     return dict(image=image,annotations={name:[a for a in data["annotations"] if a["image_id"]==image_id] for name,data in sets.items()})
 
 
+# Phục vụ ảnh gốc sau kiểm tra đường dẫn nằm trong thư mục cho phép.
 @app.get("/runs/{run_id}/images/{image_id}/file")
 def image_file(run_id: str, image_id: int):
     image = detail(run_id,image_id)["image"]

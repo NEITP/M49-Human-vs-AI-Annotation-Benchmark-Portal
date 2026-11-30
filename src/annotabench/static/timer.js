@@ -1,22 +1,28 @@
+// Đo active time và wall time theo block, lưu phục hồi và gửi bản ghi khi hoàn tất.
 const $ = id => document.getElementById(id);
+// Tải bản sao CSV cục bộ; tải thành công không chứng minh máy chủ đã lưu phiên.
 function save(filename, text, type='application/json') {const url=URL.createObjectURL(new Blob([text],{type}));const a=document.createElement('a');a.href=url;a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 let timer=null;
 let timerRole=null;
 const TAB_KEY='annotabench-timer-tab';
 const TIMER_KEY='annotabench-timer';
 const tabId=crypto.randomUUID();
+// Khóa single-tab có hạn 10 giây và được gia hạn bằng heartbeat; phát hiện khoảng gián đoạn quá 5 phút.
 const LOCK_TTL_MS=10000;
 const SLEEP_GAP_MS=300000;
 let lastTick=Date.now();
 let ownsTimer=false;
 let identityAllowed=true;
 let timerLoaded=false;
+// Đọc khóa tab; JSON hỏng được coi là không có khóa.
 function lockRecord(){try{return JSON.parse(localStorage.getItem(TAB_KEY));}catch{return null;}}
+// Chỉ mở nút khi tab sở hữu khóa, danh tính hợp lệ và trạng thái phiên cho phép.
 function timerControls(){
   $('start').disabled=!ownsTimer||!identityAllowed||Boolean(timer);
   $('pause').disabled=!ownsTimer||!identityAllowed||!timer||Boolean(timer.finishedRecord);
   $('finish').disabled=!ownsTimer||!identityAllowed||!timer;
 }
+// Giành hoặc gia hạn khóa; khi nhận khóa hết hạn, đọc snapshot mới nhất rồi phục hồi ở trạng thái dừng.
 function claimTimer(){
   const lock=lockRecord();
   if(lock&&lock.tabId!==tabId&&Date.now()-lock.heartbeat<LOCK_TTL_MS){
@@ -38,6 +44,7 @@ function claimTimer(){
   ownsTimer=lockRecord()?.tabId===tabId;
   timerControls();return ownsTimer;
 }
+// Khoảng nhảy quá 5 phút tự pause tại lần kiểm tra trước, loại thời gian gián đoạn khỏi active time.
 function sleepCheck(now){
   if(timer?.running&&!timer.finishedRecord&&now-lastTick>SLEEP_GAP_MS){
     timer.active+=Math.max(0,lastTick-timer.last);timer.running=false;
@@ -46,6 +53,7 @@ function sleepCheck(now){
   }
   lastTick=now;
 }
+// Hiển thị active time, khóa định danh và lưu snapshot để phục hồi.
 function timerView(){
   if(!timer||!ownsTimer)return;
   for(const [id,key] of [['annotator','annotator'],['timing-workflow','workflow'],['block','block']]){$(id).value=timer[key];$(id).disabled=true;}
@@ -54,11 +62,13 @@ function timerView(){
   $('pause').textContent=timer.running?'Tạm dừng':'Tiếp tục';
   timer.lastSaved=Date.now();localStorage.setItem(TIMER_KEY,JSON.stringify(timer));timerControls();
 }
+// Chỉ tạo phiên UUID mới khi có quyền và khóa tab, không thay phiên đang tồn tại.
 $('start').onclick=()=>{
   if(!identityAllowed||!claimTimer()||timer)return;
   const now=Date.now();lastTick=now;
   timer={session_id:crypto.randomUUID(),annotator:$('annotator').value,workflow:$('timing-workflow').value,block:$('block').value,start:now,last:now,active:0,running:true};timerView();
 };
+// Cộng active time khi dừng hoặc đặt mốc mới khi tiếp tục; không chạy lại phiên đã kết thúc.
 $('pause').onclick=()=>{
   if(!timer||timer.finishedRecord||!identityAllowed||!claimTimer()||!timer||timer.finishedRecord)return;
   const now=Date.now();const wasRunning=timer.running;sleepCheck(now);
@@ -66,6 +76,7 @@ $('pause').onclick=()=>{
   if(timer.running){timer.active+=now-timer.last;timer.running=false;}else{timer.last=now;timer.running=true;}
   timerView();
 };
+// Chốt finishedRecord một lần; thử gửi lại giữ nguyên UUID và số đo, chỉ xóa phiên khi máy chủ lưu thành công.
 $('finish').onclick=async()=>{
   if(!timer||!identityAllowed||!claimTimer()||!timer)return;
   const now=Date.now();sleepCheck(now);
@@ -84,6 +95,7 @@ $('finish').onclick=async()=>{
   }catch(e){timerControls();$('timer-status').textContent='Đã tải CSV nhưng chưa lưu máy chủ: '+e.message+'. Phiên đã kết thúc được giữ lại; bấm Hoàn tất để thử lại.';}
 };
 claimTimer();
+// Khôi phục ở trạng thái pause, giữ phiên đã chốt và cảnh báo nếu block trên URL khác phiên đã lưu.
 const stored=localStorage.getItem(TIMER_KEY);
 if(stored){try{
   timer=JSON.parse(stored);
@@ -100,6 +112,7 @@ if(stored){try{
 if(!timer){const params=new URLSearchParams(location.search);for(const [key,id] of [['annotator','annotator'],['block','block']]){if(params.has(key))$(id).value=params.get(key);}if(['manual','ai_assisted'].includes(params.get('workflow')))$('timing-workflow').value=params.get('workflow');}
 timerControls();
 timerLoaded=true;
+// Kiểm tra và gia hạn mỗi giây; mất khóa qua storage hoặc đóng trang thì ngừng ghi ở tab này.
 setInterval(()=>{if(!identityAllowed||!ownsTimer||!claimTimer())return;if(timer){sleepCheck(Date.now());timerView();}},1000);
 if(typeof window!=='undefined'&&window.addEventListener){
   window.addEventListener('storage',event=>{if(event.key===TAB_KEY&&lockRecord()?.tabId!==tabId){ownsTimer=false;timerControls();$('timer-status').textContent='Khóa timer đã chuyển sang tab khác. Tab này đã dừng ghi; dùng tab đang giữ khóa.';}});
