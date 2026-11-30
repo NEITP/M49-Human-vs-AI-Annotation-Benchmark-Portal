@@ -41,7 +41,7 @@ def scan_forbidden_content(rel_path, content_bytes):
     # These two public, synthetic cookie fixtures exercise CVAT proxy isolation.
     # Pin the entire reviewed source: any edit revokes this narrow exception.
     if (str(rel_path).replace("\\", "/") == "tests/test_access_hardening.py"
-            and hashlib.sha256(content_bytes).hexdigest() ==
+            and hashlib.sha256(content_bytes.replace(b"\r\n", b"\n")).hexdigest() ==
             "b38292538b38c7794825627a1cc7a17f7082c3b1d3131433351e746c1bd567a0"):
         for fixture in ("cvat-only", "cvat-cookie"):
             text = text.replace("sessionid=" + fixture, "synthetic-cookie-fixture")

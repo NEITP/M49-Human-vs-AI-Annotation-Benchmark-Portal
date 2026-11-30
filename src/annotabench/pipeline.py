@@ -291,6 +291,60 @@ def filter_predictions(prediction, reference, min_conf):
     return filtered
 
 
+def evaluate_prelabel(reference, prediction, output_path, config, inference_metadata=None, seed_conf=None):
+    """Evaluate scored AI output alone; this is not a three-workflow Portal run."""
+    validate(reference)
+    validate(prediction, reference, require_scores=True)
+    seeds = config.get("tie_seeds", [17, 23, 31])
+    if not seeds:
+        raise ValueError("At least one tie seed is required")
+    if config.get("data_kind") not in ("synthetic_fixture", "real"):
+        raise ValueError("Declare data_kind as real or synthetic_fixture")
+    if config["data_kind"] == "real" and not config.get("reference_audit_confirmed"):
+        raise ValueError("Audit reference labels before evaluating real benchmark")
+    if inference_metadata is not None:
+        if inference_metadata.get("manifest_sha256") != digest(reference["images"]):
+            raise ValueError("Inference metadata manifest mismatch")
+        if inference_metadata.get("predictions_sha256") != digest(prediction):
+            raise ValueError("Inference metadata does not match the prelabel snapshot")
+        seconds = inference_metadata.get("inference_seconds")
+        if (isinstance(seconds, bool) or not isinstance(seconds, (int, float))
+                or not 0 <= seconds < float("inf")):
+            raise ValueError("Invalid inference duration")
+    metrics = quality(reference, prediction)
+    aps = [coco_ap(reference, prediction, human=False, seed=seed) for seed in seeds]
+    metrics["coco_ap"] = aps[0]
+    available = [ap["map_50_95"] for ap in aps if ap["map_50_95"] is not None]
+    metrics["map_tie_sensitivity"] = dict(min=min(available) if available else None,
+        max=max(available) if available else None, seeds=seeds)
+    operating_point = None
+    if seed_conf is not None:
+        filtered = filter_predictions(prediction, reference, seed_conf)
+        operating_point = dict(seed_conf=float(seed_conf), box_count=len(filtered["annotations"]),
+                               metrics=quality(reference, filtered))
+    info = reference.get("info", {})
+    provenance = dict(reference=digest(reference), ai_prelabel=digest(prediction), config=deepcopy(config),
+        inference_metadata=deepcopy(inference_metadata),
+        evaluator_source_sha256=digest({path.name: file_hash(path) for path in Path(__file__).parent.glob("*.py")}),
+        environment={name: importlib.metadata.version(name) for name in ["numpy", "scipy", "pycocotools"]})
+    result = dict(mode="ai_prelabel_only", human_work_claimed=False, data_kind=config["data_kind"],
+        dataset=info.get("dataset"), unsupported_classes=info.get("unsupported_classes", []),
+        metrics=metrics, operating_point=operating_point, provenance=provenance,
+        limitations=["AI-only evaluation; no human annotation, correction, timing or workflow comparison is claimed",
+                     "Reference audit confirmation is caller-supplied and is not a human audit signature",
+                     "COCO AP caps detections at 100 per image/category; F1 uses all submitted boxes",
+                     "AP uses the scored input snapshot; operating-point metrics use the optional confidence filter",
+                     "Tie sensitivity covers only the configured seeds"] + list(info.get("limitations", [])))
+    output = Path(output_path)
+    temporary = output.with_suffix(output.suffix + ".tmp")
+    try:
+        write_json(temporary, result)
+        temporary.replace(output)
+    finally:
+        temporary.unlink(missing_ok=True)
+    return result
+
+
 def evaluate_run(reference, predictions, output_root, config, timings=None, inference_metadata=None, timing_details=None, prelabel_seed=None):
     if timings is not None and timing_details is not None and timing_details.get("totals") != timings:
         raise ValueError("Timing breakdown totals do not match timings")

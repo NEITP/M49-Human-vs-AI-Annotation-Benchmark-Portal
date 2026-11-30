@@ -3,7 +3,7 @@ import zipfile
 from pathlib import Path
 
 from .data import WORKFLOWS, import_coco, read_json, validate, write_json
-from .pipeline import assignments, evaluate_run, infer, prepare, prepare_kitti, read_timings, timing_breakdown
+from .pipeline import assignments, evaluate_prelabel, evaluate_run, infer, prepare, prepare_kitti, read_timings, timing_breakdown
 
 
 def main():
@@ -45,6 +45,13 @@ def main():
     command = commands.add_parser("export-cvat")
     command.add_argument("--annotations", required=True)
     command.add_argument("--output", required=True)
+    command = commands.add_parser("evaluate-prelabel")
+    command.add_argument("--reference", required=True)
+    command.add_argument("--ai-prelabel", required=True)
+    command.add_argument("--config", required=True)
+    command.add_argument("--output", required=True)
+    command.add_argument("--inference-metadata")
+    command.add_argument("--seed-conf", type=float)
     command = commands.add_parser("evaluate")
     command.add_argument("--reference", required=True)
     for workflow in WORKFLOWS:
@@ -73,6 +80,11 @@ def main():
         Path(args.output).parent.mkdir(parents=True,exist_ok=True)
         with zipfile.ZipFile(args.output,"w",zipfile.ZIP_DEFLATED) as archive:
             archive.writestr("annotations/instances_default.json",json.dumps(data))
+    elif args.command == "evaluate-prelabel":
+        evaluate_prelabel(read_json(args.reference), read_json(args.ai_prelabel), args.output,
+            read_json(args.config), read_json(args.inference_metadata) if args.inference_metadata else None,
+            args.seed_conf)
+        print(args.output)
     elif args.command == "evaluate":
         predictions = {w:read_json(getattr(args,w)) for w in WORKFLOWS}
         output = evaluate_run(read_json(args.reference),predictions,args.output,read_json(args.config),

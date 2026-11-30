@@ -34,15 +34,31 @@ def workspace_root():
     return Path(__file__).resolve().parents[2]
 
 
+def is_demo_request(request):
+    return (os.environ.get("ANNOTABENCH_DEMO") == "1"
+            and request.client is not None
+            and request.client.host in ("127.0.0.1", "::1", "localhost", "testclient")
+            and "x-forwarded-for" not in request.headers)
+
+
 @app.middleware("http")
 async def access_control(request, call_next):
     path = request.url.path
     public = {"/health", "/login.html", "/login.js", "/style.css", "/auth/login"}
+    demo = is_demo_request(request)
+    if demo:
+        # Include public login: a synthetic preview must never contact CVAT to write.
+        if request.method not in ("GET", "HEAD", "OPTIONS"):
+            return JSONResponse({"detail": "Demo mode is read-only"}, status_code=403)
+        if (path == "/automation/reference" or path.startswith("/automation/reference/")
+                or path in ("/reference.html", "/reference.js")):
+            return JSONResponse({"detail": "Reference endpoints disabled in demo mode"}, status_code=403)
+        request.state.actor = {"id": 0, "username": "demo_viewer", "role": "A5", "csrf": ""}
     if request.method not in ("GET", "HEAD", "OPTIONS"):
         origin = request.headers.get("origin")
         if origin and origin != str(request.base_url).rstrip("/"):
             return JSONResponse({"detail": "Cross-origin write rejected"}, status_code=403)
-    if path not in public:
+    if path not in public and not demo:
         actor = identity_for_request(request)
         if actor is None:
             if path in ("/", "/workflow.html", "/timer.html", "/index.html"):
@@ -90,12 +106,16 @@ def run_folder(run_id):
     path = ROOT / run_id
     if not (path / "result.json").is_file():
         raise HTTPException(404, "Unknown run")
+    if (os.environ.get("ANNOTABENCH_DEMO") == "1"
+            and read_json(path / "result.json").get("data_kind") != "synthetic_fixture"):
+        raise HTTPException(403, "Only synthetic_fixture runs are accessible in demo mode")
     return path
 
 
 @app.get("/health")
 def health(request: Request):
     return {"status":"ok", "request_scheme": request.url.scheme,
+            "demo_mode": os.environ.get("ANNOTABENCH_DEMO") == "1",
             "cvat_public_origin": os.environ.get("ANNOTABENCH_CVAT_PUBLIC", "http://localhost:8080").rstrip("/")}
 
 
@@ -307,7 +327,10 @@ def lock_final(payload: dict, request: Request):
 @app.get("/runs")
 def list_runs():
     paths = sorted(ROOT.glob("*/result.json")) if ROOT.exists() else []
-    return [{"run_id":p.parent.name,"data_kind":read_json(p)["data_kind"]} for p in paths if re.fullmatch(r"[a-f0-9]{64}", p.parent.name)]
+    runs = [{"run_id":p.parent.name,"data_kind":read_json(p)["data_kind"]} for p in paths if re.fullmatch(r"[a-f0-9]{64}", p.parent.name)]
+    if os.environ.get("ANNOTABENCH_DEMO") == "1":
+        runs = [run for run in runs if run["data_kind"] == "synthetic_fixture"]
+    return runs
 
 
 @app.get("/runs/{run_id}/metrics")
