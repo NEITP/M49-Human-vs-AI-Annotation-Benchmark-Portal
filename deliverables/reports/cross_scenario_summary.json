@@ -1,0 +1,565 @@
+{
+  "reference_audit_confirmed": false,
+  "workflow": "AI-only",
+  "parameters": {
+    "conf": 0.05,
+    "nms_iou": 0.7,
+    "imgsz": 640,
+    "device": "cpu",
+    "seed": 17
+  },
+  "threshold_selection": "posthoc per-slice best among .05,.10,.15,.20,.25,.30,.35,.40,.50; ties choose lower threshold; exploratory only",
+  "acceptance": {
+    "m49_images": 60,
+    "total_images": 462,
+    "name_overlap": 0,
+    "sha256_overlap": 0,
+    "all_reference_and_prelabel_valid": true,
+    "all_jpeg_decode_and_sha256_and_zip_crc32_valid": true,
+    "all_zip_testzip_valid": true
+  },
+  "scenarios": [
+    {
+      "slice": "01_Clear_Daytime",
+      "images": 30,
+      "gt_boxes": 423,
+      "class_counts": {
+        "car": 344,
+        "truck": 21,
+        "bus": 6,
+        "pedestrian": 52
+      },
+      "cpu_seconds_per_image": 0.08270166999815652,
+      "quality_at_005": {
+        "tp": 198,
+        "fp": 334,
+        "fn": 225,
+        "precision": 0.37218045112781956,
+        "recall": 0.46808510638297873,
+        "f1": 0.41465968586387436,
+        "matched_iou": 0.7956724820334322,
+        "images": 30
+      },
+      "coco_by_seed": {
+        "17": {
+          "map_50_95": 0.14028205418847114,
+          "ap50": 0.249665062213512,
+          "max_detections": 100,
+          "tie_seed": 17,
+          "human_constant_score": false
+        },
+        "23": {
+          "map_50_95": 0.14028205418847114,
+          "ap50": 0.249665062213512,
+          "max_detections": 100,
+          "tie_seed": 23,
+          "human_constant_score": false
+        },
+        "31": {
+          "map_50_95": 0.14028205418847114,
+          "ap50": 0.249665062213512,
+          "max_detections": 100,
+          "tie_seed": 31,
+          "human_constant_score": false
+        }
+      },
+      "optimal_cvat_seed_conf": 0.15,
+      "box_reduction_at_peak": 0.4943609022556391,
+      "quality_at_peak": {
+        "tp": 165,
+        "fp": 104,
+        "fn": 258,
+        "precision": 0.6133828996282528,
+        "recall": 0.3900709219858156,
+        "f1": 0.476878612716763,
+        "matched_iou": 0.8168092242398513,
+        "images": 30
+      },
+      "small_pedestrian_at_005": {
+        "definition": "pedestrian bbox height <32 pixels, native resolution; full GT one-to-one same-class IoU>=0.5 matching before subset count",
+        "gt": 4,
+        "tp": 0,
+        "recall": 0.0
+      },
+      "small_pedestrian_at_peak": {
+        "definition": "pedestrian bbox height <32 pixels, native resolution; full GT one-to-one same-class IoU>=0.5 matching before subset count",
+        "gt": 4,
+        "tp": 0,
+        "recall": 0.0
+      },
+      "model_sha256": "0ebbc80d4a7680d14987a577cd21342b65ecfd94632bd9a8da63ae6417644ee1",
+      "zip_sha256": "0e89545b6658d5c22f758e611ed1087dd0ccefd7940309ece5f4a6af2e686a88"
+    },
+    {
+      "slice": "02_DawnDusk_Backlight",
+      "images": 30,
+      "gt_boxes": 441,
+      "class_counts": {
+        "car": 383,
+        "truck": 13,
+        "bus": 4,
+        "pedestrian": 41
+      },
+      "cpu_seconds_per_image": 0.06585990333308776,
+      "quality_at_005": {
+        "tp": 237,
+        "fp": 416,
+        "fn": 204,
+        "precision": 0.36294027565084225,
+        "recall": 0.5374149659863946,
+        "f1": 0.43327239488117003,
+        "matched_iou": 0.7862359852972549,
+        "images": 30
+      },
+      "coco_by_seed": {
+        "17": {
+          "map_50_95": 0.174807665314633,
+          "ap50": 0.296989370047045,
+          "max_detections": 100,
+          "tie_seed": 17,
+          "human_constant_score": false
+        },
+        "23": {
+          "map_50_95": 0.174807665314633,
+          "ap50": 0.296989370047045,
+          "max_detections": 100,
+          "tie_seed": 23,
+          "human_constant_score": false
+        },
+        "31": {
+          "map_50_95": 0.174807665314633,
+          "ap50": 0.296989370047045,
+          "max_detections": 100,
+          "tie_seed": 31,
+          "human_constant_score": false
+        }
+      },
+      "optimal_cvat_seed_conf": 0.25,
+      "box_reduction_at_peak": 0.6523736600306279,
+      "quality_at_peak": {
+        "tp": 177,
+        "fp": 50,
+        "fn": 264,
+        "precision": 0.7797356828193832,
+        "recall": 0.4013605442176871,
+        "f1": 0.5299401197604791,
+        "matched_iou": 0.8287076005764358,
+        "images": 30
+      },
+      "small_pedestrian_at_005": {
+        "definition": "pedestrian bbox height <32 pixels, native resolution; full GT one-to-one same-class IoU>=0.5 matching before subset count",
+        "gt": 7,
+        "tp": 0,
+        "recall": 0.0
+      },
+      "small_pedestrian_at_peak": {
+        "definition": "pedestrian bbox height <32 pixels, native resolution; full GT one-to-one same-class IoU>=0.5 matching before subset count",
+        "gt": 7,
+        "tp": 0,
+        "recall": 0.0
+      },
+      "model_sha256": "0ebbc80d4a7680d14987a577cd21342b65ecfd94632bd9a8da63ae6417644ee1",
+      "zip_sha256": "481b07e4d46ba13ce7943c6c94fd3f935b433d7d4f12cf3c58be487a37439594"
+    },
+    {
+      "slice": "03_Overcast_Daytime",
+      "images": 30,
+      "gt_boxes": 405,
+      "class_counts": {
+        "car": 325,
+        "truck": 14,
+        "bus": 6,
+        "pedestrian": 60
+      },
+      "cpu_seconds_per_image": 0.0972781933300818,
+      "quality_at_005": {
+        "tp": 256,
+        "fp": 373,
+        "fn": 149,
+        "precision": 0.4069952305246423,
+        "recall": 0.6320987654320988,
+        "f1": 0.4951644100580271,
+        "matched_iou": 0.7834709246436635,
+        "images": 30
+      },
+      "coco_by_seed": {
+        "17": {
+          "map_50_95": 0.2141699876592656,
+          "ap50": 0.3558621389703775,
+          "max_detections": 100,
+          "tie_seed": 17,
+          "human_constant_score": false
+        },
+        "23": {
+          "map_50_95": 0.2141699876592656,
+          "ap50": 0.3558621389703775,
+          "max_detections": 100,
+          "tie_seed": 23,
+          "human_constant_score": false
+        },
+        "31": {
+          "map_50_95": 0.2141699876592656,
+          "ap50": 0.3558621389703775,
+          "max_detections": 100,
+          "tie_seed": 31,
+          "human_constant_score": false
+        }
+      },
+      "optimal_cvat_seed_conf": 0.25,
+      "box_reduction_at_peak": 0.6025437201907791,
+      "quality_at_peak": {
+        "tp": 188,
+        "fp": 62,
+        "fn": 217,
+        "precision": 0.752,
+        "recall": 0.4641975308641975,
+        "f1": 0.5740458015267176,
+        "matched_iou": 0.8226626764579792,
+        "images": 30
+      },
+      "small_pedestrian_at_005": {
+        "definition": "pedestrian bbox height <32 pixels, native resolution; full GT one-to-one same-class IoU>=0.5 matching before subset count",
+        "gt": 10,
+        "tp": 0,
+        "recall": 0.0
+      },
+      "small_pedestrian_at_peak": {
+        "definition": "pedestrian bbox height <32 pixels, native resolution; full GT one-to-one same-class IoU>=0.5 matching before subset count",
+        "gt": 10,
+        "tp": 0,
+        "recall": 0.0
+      },
+      "model_sha256": "0ebbc80d4a7680d14987a577cd21342b65ecfd94632bd9a8da63ae6417644ee1",
+      "zip_sha256": "db269ec6066fd474986d89a8229f93623dcd087bc8a7ea44c1ee01b3e21c22c0"
+    },
+    {
+      "slice": "04_Clear_Night",
+      "images": 30,
+      "gt_boxes": 283,
+      "class_counts": {
+        "car": 272,
+        "truck": 3,
+        "bus": 0,
+        "pedestrian": 8
+      },
+      "cpu_seconds_per_image": 0.06961696665578833,
+      "quality_at_005": {
+        "tp": 128,
+        "fp": 341,
+        "fn": 155,
+        "precision": 0.27292110874200426,
+        "recall": 0.45229681978798586,
+        "f1": 0.3404255319148936,
+        "matched_iou": 0.7281174684305411,
+        "images": 30
+      },
+      "coco_by_seed": {
+        "17": {
+          "map_50_95": 0.18284121362590305,
+          "ap50": 0.27295427305063874,
+          "max_detections": 100,
+          "tie_seed": 17,
+          "human_constant_score": false
+        },
+        "23": {
+          "map_50_95": 0.18284121362590305,
+          "ap50": 0.27295427305063874,
+          "max_detections": 100,
+          "tie_seed": 23,
+          "human_constant_score": false
+        },
+        "31": {
+          "map_50_95": 0.18284121362590305,
+          "ap50": 0.27295427305063874,
+          "max_detections": 100,
+          "tie_seed": 31,
+          "human_constant_score": false
+        }
+      },
+      "optimal_cvat_seed_conf": 0.15,
+      "box_reduction_at_peak": 0.6226012793176973,
+      "quality_at_peak": {
+        "tp": 91,
+        "fp": 86,
+        "fn": 192,
+        "precision": 0.5141242937853108,
+        "recall": 0.3215547703180212,
+        "f1": 0.39565217391304347,
+        "matched_iou": 0.7493582854240733,
+        "images": 30
+      },
+      "small_pedestrian_at_005": {
+        "definition": "pedestrian bbox height <32 pixels, native resolution; full GT one-to-one same-class IoU>=0.5 matching before subset count",
+        "gt": 0,
+        "tp": 0,
+        "recall": null
+      },
+      "small_pedestrian_at_peak": {
+        "definition": "pedestrian bbox height <32 pixels, native resolution; full GT one-to-one same-class IoU>=0.5 matching before subset count",
+        "gt": 0,
+        "tp": 0,
+        "recall": null
+      },
+      "model_sha256": "0ebbc80d4a7680d14987a577cd21342b65ecfd94632bd9a8da63ae6417644ee1",
+      "zip_sha256": "9a42a945a62d36f9ba08a4f584d76256713a907769cfa3205f1e2055ba98a165"
+    },
+    {
+      "slice": "05_Rainy_Daytime",
+      "images": 30,
+      "gt_boxes": 366,
+      "class_counts": {
+        "car": 295,
+        "truck": 16,
+        "bus": 8,
+        "pedestrian": 47
+      },
+      "cpu_seconds_per_image": 0.07667484999789546,
+      "quality_at_005": {
+        "tp": 207,
+        "fp": 393,
+        "fn": 159,
+        "precision": 0.345,
+        "recall": 0.5655737704918032,
+        "f1": 0.42857142857142855,
+        "matched_iou": 0.788184169368521,
+        "images": 30
+      },
+      "coco_by_seed": {
+        "17": {
+          "map_50_95": 0.25661047534461434,
+          "ap50": 0.39447003539997977,
+          "max_detections": 100,
+          "tie_seed": 17,
+          "human_constant_score": false
+        },
+        "23": {
+          "map_50_95": 0.25661047534461434,
+          "ap50": 0.39447003539997977,
+          "max_detections": 100,
+          "tie_seed": 23,
+          "human_constant_score": false
+        },
+        "31": {
+          "map_50_95": 0.25661047534461434,
+          "ap50": 0.39447003539997977,
+          "max_detections": 100,
+          "tie_seed": 31,
+          "human_constant_score": false
+        }
+      },
+      "optimal_cvat_seed_conf": 0.25,
+      "box_reduction_at_peak": 0.6433333333333333,
+      "quality_at_peak": {
+        "tp": 167,
+        "fp": 47,
+        "fn": 199,
+        "precision": 0.780373831775701,
+        "recall": 0.4562841530054645,
+        "f1": 0.5758620689655173,
+        "matched_iou": 0.8056338017153143,
+        "images": 30
+      },
+      "small_pedestrian_at_005": {
+        "definition": "pedestrian bbox height <32 pixels, native resolution; full GT one-to-one same-class IoU>=0.5 matching before subset count",
+        "gt": 3,
+        "tp": 0,
+        "recall": 0.0
+      },
+      "small_pedestrian_at_peak": {
+        "definition": "pedestrian bbox height <32 pixels, native resolution; full GT one-to-one same-class IoU>=0.5 matching before subset count",
+        "gt": 3,
+        "tp": 0,
+        "recall": 0.0
+      },
+      "model_sha256": "0ebbc80d4a7680d14987a577cd21342b65ecfd94632bd9a8da63ae6417644ee1",
+      "zip_sha256": "a43d5afa81158003c78a85bca13bd140707395ced2029620d8724b733e161028"
+    },
+    {
+      "slice": "06_Snowy_Adverse",
+      "images": 30,
+      "gt_boxes": 356,
+      "class_counts": {
+        "car": 287,
+        "truck": 21,
+        "bus": 3,
+        "pedestrian": 45
+      },
+      "cpu_seconds_per_image": 0.07312999671169867,
+      "quality_at_005": {
+        "tp": 225,
+        "fp": 445,
+        "fn": 131,
+        "precision": 0.3358208955223881,
+        "recall": 0.6320224719101124,
+        "f1": 0.43859649122807015,
+        "matched_iou": 0.7879276411293924,
+        "images": 30
+      },
+      "coco_by_seed": {
+        "17": {
+          "map_50_95": 0.3657440633275895,
+          "ap50": 0.5048569555231489,
+          "max_detections": 100,
+          "tie_seed": 17,
+          "human_constant_score": false
+        },
+        "23": {
+          "map_50_95": 0.3657440633275895,
+          "ap50": 0.5048569555231489,
+          "max_detections": 100,
+          "tie_seed": 23,
+          "human_constant_score": false
+        },
+        "31": {
+          "map_50_95": 0.3657440633275895,
+          "ap50": 0.5048569555231489,
+          "max_detections": 100,
+          "tie_seed": 31,
+          "human_constant_score": false
+        }
+      },
+      "optimal_cvat_seed_conf": 0.2,
+      "box_reduction_at_peak": 0.6283582089552239,
+      "quality_at_peak": {
+        "tp": 177,
+        "fp": 72,
+        "fn": 179,
+        "precision": 0.7108433734939759,
+        "recall": 0.49719101123595505,
+        "f1": 0.5851239669421487,
+        "matched_iou": 0.8185097740946826,
+        "images": 30
+      },
+      "small_pedestrian_at_005": {
+        "definition": "pedestrian bbox height <32 pixels, native resolution; full GT one-to-one same-class IoU>=0.5 matching before subset count",
+        "gt": 8,
+        "tp": 0,
+        "recall": 0.0
+      },
+      "small_pedestrian_at_peak": {
+        "definition": "pedestrian bbox height <32 pixels, native resolution; full GT one-to-one same-class IoU>=0.5 matching before subset count",
+        "gt": 8,
+        "tp": 0,
+        "recall": 0.0
+      },
+      "model_sha256": "0ebbc80d4a7680d14987a577cd21342b65ecfd94632bd9a8da63ae6417644ee1",
+      "zip_sha256": "da07b8b75137872f8a17777281f7f1fc6de984b0f9583c5126cff7fc9abdab78"
+    },
+    {
+      "slice": "07_Rainy_Night_DeA282",
+      "images": 282,
+      "gt_boxes": 2687,
+      "class_counts": {
+        "car": 2382,
+        "truck": 71,
+        "bus": 21,
+        "pedestrian": 213
+      },
+      "cpu_seconds_per_image": 0.07155074610652283,
+      "quality_at_005": {
+        "tp": 1261,
+        "fp": 3965,
+        "fn": 1426,
+        "precision": 0.24129353233830847,
+        "recall": 0.469296613323409,
+        "f1": 0.3187160369013017,
+        "matched_iou": 0.7565090326362526,
+        "images": 282
+      },
+      "coco_by_seed": {
+        "17": {
+          "map_50_95": 0.1781768009354119,
+          "ap50": 0.27190568130437515,
+          "max_detections": 100,
+          "tie_seed": 17,
+          "human_constant_score": false
+        },
+        "23": {
+          "map_50_95": 0.1781768009354119,
+          "ap50": 0.27190568130437515,
+          "max_detections": 100,
+          "tie_seed": 23,
+          "human_constant_score": false
+        },
+        "31": {
+          "map_50_95": 0.1781768009354119,
+          "ap50": 0.27190568130437515,
+          "max_detections": 100,
+          "tie_seed": 31,
+          "human_constant_score": false
+        }
+      },
+      "optimal_cvat_seed_conf": 0.15,
+      "box_reduction_at_peak": 0.6578645235361653,
+      "quality_at_peak": {
+        "tp": 893,
+        "fp": 895,
+        "fn": 1794,
+        "precision": 0.4994407158836689,
+        "recall": 0.33234090063267585,
+        "f1": 0.39910614525139665,
+        "matched_iou": 0.7851085173516068,
+        "images": 282
+      },
+      "small_pedestrian_at_005": {
+        "definition": "pedestrian bbox height <32 pixels, native resolution; full GT one-to-one same-class IoU>=0.5 matching before subset count",
+        "gt": 45,
+        "tp": 1,
+        "recall": 0.022222222222222223
+      },
+      "small_pedestrian_at_peak": {
+        "definition": "pedestrian bbox height <32 pixels, native resolution; full GT one-to-one same-class IoU>=0.5 matching before subset count",
+        "gt": 45,
+        "tp": 1,
+        "recall": 0.022222222222222223
+      },
+      "model_sha256": "0ebbc80d4a7680d14987a577cd21342b65ecfd94632bd9a8da63ae6417644ee1",
+      "zip_sha256": "1036fe499f2bdffa7f6dc171ee639a986559272aba766dfe94aac6ec5153ef44"
+    }
+  ],
+  "external_dataset_sources": {
+    "checked_date": "2026-12-01",
+    "DAWN": {
+      "source": "https://data.mendeley.com/datasets/766ygrbt8y/3",
+      "metadata_source": "https://api.datacite.org/dois/10.17632/766ygrbt8y.3",
+      "doi": "10.17632/766ygrbt8y.3",
+      "rightsList": [
+        {
+          "rightsUri": "info:eu-repo/semantics/openAccess"
+        },
+        {
+          "rights": "Attribution-NonCommercial 3.0 Unported",
+          "rightsUri": "https://creativecommons.org/licenses/by-nc/3.0"
+        }
+      ],
+      "task_spec_discrepancy": "Task said CC BY-NC 4.0; official DOI v3 metadata says CC BY-NC 3.0. Do not assume Kaggle mirror license controls original data."
+    },
+    "KITTI": {
+      "source": "https://www.cvlibs.net/datasets/kitti/",
+      "license": "CC BY-NC-SA 3.0"
+    },
+    "ACDC": {
+      "source": "https://acdc.vision.ee.ethz.ch/license",
+      "license": "Non-commercial research; obtain directly from ETH; no distribution of dataset or modified images"
+    },
+    "nuImages": {
+      "source": "https://www.nuscenes.org/nuimages",
+      "terms": "https://www.nuscenes.org/terms-of-use",
+      "license_verified": "Official home page says free for non-commercial use; full current terms require JavaScript",
+      "task_spec_discrepancy": "BSD-style is not an appropriate label for the dataset license; distinguish code licensing."
+    }
+  },
+  "python_inference_version": "3.15.0",
+  "collection": {
+    "scanned_labels": 700,
+    "seed": 2026,
+    "rejected_out_of_bounds": 0,
+    "foggy_found": 0,
+    "dea_excluded": [
+      "b44a7e5f-89b66e95.jpg",
+      "bcf8b229-8bcd6901.jpg",
+      "be66a004-91dbe123.jpg",
+      "c77ed723-8715d065.jpg"
+    ]
+  }
+}
