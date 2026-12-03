@@ -11,10 +11,10 @@ function session(extra={}) {
 // Giả lập DOM, đồng hồ và storage; các tab có thể dùng chung kho.
 function browser({stored=null, search='', storage=new Map(), tabId='tab-one'}={}) {
   if (stored) storage.set('annotabench-timer', JSON.stringify(stored));
-  const nodes = Object.fromEntries(['start','pause','finish','annotator','block','timing-workflow','timer-status','clock'].map(id=>[id,{disabled:true,value:'',textContent:''}]));
+  const nodes = Object.fromEntries(['start','pause','finish','annotator','block','timing-workflow','timer-status','clock','timer-badge'].map(id=>[id,{disabled:true,value:'',textContent:''}]));
   nodes.annotator.value='A2';nodes.block.value='pilot_A2_manual';nodes['timing-workflow'].value='manual';
-  let now=3000;const intervals=[];const events={};
-  const context={document:{getElementById:id=>nodes[id],createElement:()=>({click(){}})},
+  let downloads=0;let now=3000;const intervals=[];const events={};
+  const context={document:{getElementById:id=>nodes[id],createElement:()=>({click(){downloads++;}})},
     localStorage:{getItem:key=>storage.get(key)||null,setItem:(key,value)=>storage.set(key,value),removeItem:key=>storage.delete(key)},
     location:{search},URLSearchParams,URL:{createObjectURL:()=>'',revokeObjectURL(){}},Blob:class {},
     crypto:{randomUUID:()=>tabId},Date:class extends Date {constructor(...args){super(...(args.length?args:[now]));}static now(){return now;}},
@@ -22,9 +22,33 @@ function browser({stored=null, search='', storage=new Map(), tabId='tab-one'}={}
     fetch:async()=>({ok:true,json:async()=>({pilot:{tasks:[{annotator:'A2',block:'pilot_A2_manual',workflow:'manual'}]}})}),
     identityReady:Promise.resolve({role:'A2'})};
   vm.createContext(context);vm.runInContext(source,context);
-  return {nodes,storage,events,context,run:code=>vm.runInContext(code,context),tick(value){now=value;intervals.forEach(fn=>fn());}};
+  return {nodes,storage,events,context,get downloads(){return downloads;},run:code=>vm.runInContext(code,context),tick(value){now=value;intervals.forEach(fn=>fn());}};
 }
 const cases = {
+  async displayAndSave() {
+    const b=browser();assert.equal(b.context.document.title,'M49 Timer');
+    assert.equal(b.nodes['timer-badge'].textContent,'CHƯA CHẠY');
+    b.nodes.start.onclick();b.tick(68000);
+    assert.equal(b.nodes.clock.textContent,'01:05');
+    assert.match(b.context.document.title,/⏱ 01:05/);
+    b.nodes.pause.onclick();assert.equal(b.nodes['timer-badge'].textContent,'TẠM DỪNG');
+    assert.match(b.context.document.title,/⏸/);
+    await b.nodes.finish.onclick();assert.equal(b.downloads,0);
+    assert.equal(b.storage.has('annotabench-timer'),false);
+    assert.equal(b.context.document.title,'M49 Timer');
+  },
+  async fallbackStatuses() {
+    for(const status of [401,403,409,422,500]){
+      const b=browser();b.context.fetch=async()=>({ok:false,status,json:async()=>({detail:'HTTP '+status})});
+      b.nodes.start.onclick();b.tick(5000);await b.nodes.finish.onclick();
+      assert.equal(b.downloads,1);assert(b.storage.has('annotabench-timer'));
+      assert.equal(b.nodes['timer-badge'].textContent,'CHỜ LƯU LẠI');
+      assert.match(b.nodes['timer-status'].textContent,/Hoàn tất/);
+      const record=b.run('JSON.stringify(timer.finishedRecord)');
+      b.context.fetch=async()=>({ok:true});await b.nodes.finish.onclick();
+      assert.equal(b.downloads,1);assert.equal(b.storage.has('annotabench-timer'),false);
+    }
+  },
 // Phiên hoàn tất phải khóa thao tác pause và giữ bản ghi nguyên vẹn.
   finished() {
     const b=browser({stored:session({finishedRecord:{active_seconds:1}})});

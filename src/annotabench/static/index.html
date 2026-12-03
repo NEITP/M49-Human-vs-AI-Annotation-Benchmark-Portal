@@ -1,24 +1,223 @@
-<!doctype html><!-- Dashboard quản lý: chọn run, bảng KPI và biểu đồ, viewer hộp theo ảnh cùng timer theo block. -->
-<html lang="vi"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AnnotaBench · M49</title><link rel="stylesheet" href="/style.css"></head>
-<body><header><a href="/">AnnotaBench<span>M49 · HUMAN + AI</span></a><nav><a href="#comparison">Benchmark</a><a href="#viewer">Xem nhãn</a><a href="#timer">Ghi thời gian</a><a href="/docs">API</a></nav></header>
-<main><section class="intro"><p class="eyebrow">HUMAN VS AI ANNOTATION</p><h1>Đo chất lượng.<br>Hiểu công sức gán nhãn.</h1><p>So sánh ba quy trình trên cùng ảnh và bộ nhãn tham chiếu.</p><label>Benchmark run <select id="run"><option value="">Chọn một run</option></select></label><p id="status" role="status">Đang tải danh sách…</p></section>
-<section id="comparison"><h2>Kết quả benchmark</h2>
-<p id="operating-summary" role="status">Chọn run để xem điểm vận hành AI seed.</p>
-<div class="table"><table><thead><tr><th>Workflow</th><th>Precision</th><th>Recall</th><th>F1@.50</th><th>Matched IoU</th><th>mAP .50–.95</th><th>Người · phút</th><th>AI · giây</th><th>Chi phí</th><th>Giây người/ảnh</th><th>Giây người/hộp</th></tr></thead><tbody id="metrics"></tbody></table></div>
-<div id="bars"></div><p id="speed-summary" role="status">Chọn run để xem tốc độ.</p>
-<div class="cards summary-charts"><article><h3>Thời gian người · phút hoạt động</h3><div id="time-bars">Chưa có dữ liệu thời gian đo để vẽ biểu đồ.</div></article><article><h3>Phân bố chỉnh sửa</h3><div id="correction-bars">Không có hộp AI ban đầu để vẽ phân bố chỉnh sửa.</div><p class="muted">Xóa, đổi lớp, sửa hộp: trên số hộp AI ban đầu. Thêm: trên số hộp cuối. Các nhóm có thể giao nhau.</p></article></div>
-<div class="cards"><article><h3>Chỉnh sửa nhãn AI</h3><div id="correction">Chọn run để xem dữ liệu.</div></article><article><h3>Độ bất định và diễn giải</h3><div id="notes">Các giá trị trống hiển thị N/A.</div></article></div><label>Lớp <select id="class"><option value="overall">Tất cả</option><option>car</option><option>truck</option><option>bus</option><option>pedestrian</option></select></label><p class="muted">Bộ lọc lớp áp dụng Precision, Recall, F1 và IoU trong bảng tổng quan. mAP, tài nguyên và bảng timeofday là tổng toàn bộ run. Human AP dùng score hằng, xem độ nhạy thứ tự đồng điểm trong báo cáo JSON.</p>
-<h3>Chất lượng theo thời gian trong ngày</h3>
-<div class="table"><table><thead><tr><th>Timeofday</th><th>Workflow</th><th>Số ảnh</th><th>Precision</th><th>Recall</th><th>F1@.50</th><th>Matched IoU</th></tr></thead><tbody id="timeofday-body"></tbody></table></div>
-<h3>Thời gian theo annotator</h3>
-<div class="table"><table><thead><tr><th>Annotator</th><th>Workflow</th><th>Active (phút)</th><th>Wall (phút)</th><th>Số phiên</th><th>Blocks</th></tr></thead><tbody id="annotator-timing-body"></tbody></table></div>
-<h3>Thời gian theo block</h3>
-<div class="table"><table><thead><tr><th>Block</th><th>Annotator</th><th>Workflow</th><th>Active (phút)</th><th>Wall (phút)</th><th>Số phiên</th></tr></thead><tbody id="block-timing-body"></tbody></table></div>
-<div class="download-actions"><button id="download">Tải kết quả JSON</button><button id="download-csv">Tải bảng CSV</button></div></section>
-<section id="viewer"><h2>Kiểm tra nhãn theo ảnh</h2>
-<div class="controls"><label>Ảnh <select id="image"></select></label><label>Workflow <select id="workflow"><option value="manual">Manual</option><option value="ai_prelabel">AI-prelabel</option><option value="ai_assisted">AI-assisted</option></select></label><label><input id="gt" type="checkbox" checked> Nhãn tham chiếu</label><label><input id="error-mode" type="checkbox"> Tô màu TP / FP / FN (IoU ≥ 0.50)</label></div>
-<p class="muted">Xanh lá là tham chiếu, xanh dương là workflow. Chỉ mở đối chiếu sau khi khóa bài nộp.</p>
-<div id="error-legend" class="muted"><span class="legend-tp">TP · khớp đúng</span><span class="legend-fp">FP · hộp dư / sai lớp</span><span class="legend-fn">FN · bỏ sót (nét đứt)</span><p>Khi bật màu lỗi, lớp phủ hiển thị cả hộp bỏ sót dù tắt nhãn tham chiếu. Ghép trực quan ưu tiên IoU cao nhất; thống kê bên dưới lấy từ kết quả benchmark và có thể khác trong cảnh nhiều hộp chồng nhau.</p></div>
-<div class="canvas"><canvas id="canvas"></canvas></div><p id="image-status" role="status"></p>
-<p id="image-metrics" class="muted" role="status"></p></section>
-<section id="timer"><h2>Ghi thời gian gán nhãn</h2><p>Chạy timer theo block CVAT. Tạm dừng khi nghỉ hoặc xử lý công việc khác. Xuất CSV cuối mỗi block và ghép các dòng theo session_id.</p><div class="controls"><label>Annotator <input id="annotator" value="A1" maxlength="20"></label><label>Workflow <select id="timing-workflow"><option value="manual">Manual</option><option value="ai_assisted">AI-assisted</option></select></label><label>Block <input id="block" value="block-1" maxlength="40"></label></div><p id="clock">0.0 phút hoạt động</p><button id="start">Bắt đầu</button> <button id="pause" disabled>Tạm dừng</button> <button id="finish" disabled>Hoàn tất và tải CSV</button><p id="timer-status" role="status"></p></section></main><footer>M49 · Kết quả phụ thuộc dataset, checkpoint và quy trình được ghi trong từng run.</footer><script src="/auth.js"></script><script src="/app.js"></script><script src="/timer-identity.js"></script></body></html>
+<!doctype html>
+<!-- Dashboard quản lý: chọn run, bảng KPI và biểu đồ, viewer hộp theo ảnh cùng timer theo block. -->
+<html lang="vi">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>AnnotaBench · M49</title>
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <header>
+      <a href="/">
+        AnnotaBench
+        <span>M49 · HUMAN + AI</span>
+      </a>
+      <nav>
+        <a href="#comparison">Benchmark</a>
+        <a href="#viewer">Xem nhãn</a>
+        <a href="/timer.html">Ghi thời gian</a>
+        <a href="/docs">API</a>
+      </nav>
+    </header>
+    <main>
+      <section class="intro dashboard-intro">
+        <p class="eyebrow">HUMAN VS AI ANNOTATION</p>
+        <h1>
+          Chất lượng &amp; công sức gán nhãn
+        </h1>
+        <p>So sánh ba quy trình trên cùng ảnh và bộ nhãn tham chiếu.</p>
+        <label>
+          Benchmark run
+          <select id="run">
+            <option value="">Chọn một run</option>
+          </select>
+        </label>
+        <p id="status" role="status">Đang tải danh sách…</p>
+      </section>
+      <nav class="subnav" aria-label="Điều hướng kết quả">
+        <a href="#comparison">Tổng quan</a><a href="#timeofday-section">Theo lớp &amp; thời gian</a><a href="#timing-section">Timing</a><a href="#viewer">Xem nhãn</a>
+      </nav>
+      <section id="comparison">
+        <div id="kpi-cards" aria-live="polite"></div>
+        <h2>Kết quả benchmark</h2>
+        <p id="operating-summary" role="status">
+          Chọn run để xem điểm vận hành AI seed.
+        </p>
+        <label>
+          Lớp
+          <select id="class">
+            <option value="overall">Tất cả</option>
+            <option>car</option>
+            <option>truck</option>
+            <option>bus</option>
+            <option>pedestrian</option>
+          </select>
+        </label>
+        <p class="muted">
+          Bộ lọc lớp áp dụng Precision, Recall, F1 và IoU trong bảng tổng quan.
+          mAP, tài nguyên và bảng timeofday là tổng toàn bộ run. Human AP dùng
+          score hằng, xem độ nhạy thứ tự đồng điểm trong báo cáo JSON.
+        </p>
+        <div class="table">
+          <table>
+            <thead>
+              <tr>
+                <th>Workflow</th>
+                <th>Precision</th>
+                <th>Recall</th>
+                <th>F1@.50</th>
+                <th>Matched IoU</th>
+                <th>mAP .50–.95</th>
+                <th>Người · phút</th>
+                <th>AI · giây</th>
+                <th>Chi phí</th>
+                <th>Giây người/ảnh</th>
+                <th>Giây người/hộp</th>
+              </tr>
+            </thead>
+            <tbody id="metrics"></tbody>
+          </table>
+        </div>
+        <div id="bars"></div>
+        <p id="speed-summary" role="status">Chọn run để xem tốc độ.</p>
+        <div class="cards summary-charts">
+          <article>
+            <h3>Thời gian người · phút hoạt động</h3>
+            <div id="time-bars">
+              Chưa có dữ liệu thời gian đo để vẽ biểu đồ.
+            </div>
+          </article>
+          <article>
+            <h3>Phân bố chỉnh sửa</h3>
+            <div id="correction-bars">
+              Không có hộp AI ban đầu để vẽ phân bố chỉnh sửa.
+            </div>
+            <p class="muted">
+              Xóa, đổi lớp, sửa hộp: trên số hộp AI ban đầu. Thêm: trên số hộp
+              cuối. Các nhóm có thể giao nhau.
+            </p>
+          </article>
+        </div>
+        <div class="cards">
+          <article>
+            <h3>Chỉnh sửa nhãn AI</h3>
+            <div id="correction">Chọn run để xem dữ liệu.</div>
+          </article>
+          <article>
+            <h3>Độ bất định và diễn giải</h3>
+            <div id="notes">Các giá trị trống hiển thị N/A.</div>
+          </article>
+        </div>
+        <h3 id="timeofday-section">Chất lượng theo thời gian trong ngày</h3>
+        <div class="table">
+          <table>
+            <thead>
+              <tr>
+                <th>Timeofday</th>
+                <th>Workflow</th>
+                <th>Số ảnh</th>
+                <th>Precision</th>
+                <th>Recall</th>
+                <th>F1@.50</th>
+                <th>Matched IoU</th>
+              </tr>
+            </thead>
+            <tbody id="timeofday-body"></tbody>
+          </table>
+        </div>
+        <h3 id="timing-section">Thời gian theo annotator</h3>
+        <div class="table">
+          <table>
+            <thead>
+              <tr>
+                <th>Annotator</th>
+                <th>Workflow</th>
+                <th>Active (phút)</th>
+                <th>Wall (phút)</th>
+                <th>Số phiên</th>
+                <th>Blocks</th>
+              </tr>
+            </thead>
+            <tbody id="annotator-timing-body"></tbody>
+          </table>
+        </div>
+        <h3>Thời gian theo block</h3>
+        <div class="table">
+          <table>
+            <thead>
+              <tr>
+                <th>Block</th>
+                <th>Annotator</th>
+                <th>Workflow</th>
+                <th>Active (phút)</th>
+                <th>Wall (phút)</th>
+                <th>Số phiên</th>
+              </tr>
+            </thead>
+            <tbody id="block-timing-body"></tbody>
+          </table>
+        </div>
+        <div class="download-actions">
+          <button id="download">Tải kết quả JSON</button>
+          <button id="download-csv">Tải bảng CSV</button>
+        </div>
+      </section>
+      <section id="viewer">
+        <h2>Kiểm tra nhãn theo ảnh</h2>
+        <div class="controls">
+          <button id="prev-image" disabled>← Trước</button><span id="image-counter" role="status">0 / 0</span><button id="next-image" disabled>Sau →</button>
+          <label>Sắp xếp ảnh<select id="image-sort"><option value="default">Thứ tự gốc</option><option value="f1_asc">F1 thấp nhất trước</option><option value="fn_desc">Nhiều FN nhất trước</option><option value="fp_desc">Nhiều FP nhất trước</option></select></label>
+          <label>
+            Ảnh
+            <select id="image"></select>
+          </label>
+          <label>
+            Workflow
+            <select id="workflow">
+              <option value="manual">Manual</option>
+              <option value="ai_prelabel">AI-prelabel</option>
+              <option value="ai_assisted">AI-assisted</option>
+            </select>
+          </label>
+          <label>
+            <input id="gt" type="checkbox" checked />
+            Nhãn tham chiếu
+          </label>
+          <label>
+            <input id="error-mode" type="checkbox" />
+            Tô màu TP / FP / FN (IoU ≥ 0.50)
+          </label>
+        </div>
+        <p class="muted">
+          Xanh lá là tham chiếu, xanh dương là workflow. Chỉ mở đối chiếu sau
+          khi khóa bài nộp.
+        </p>
+        <div id="error-legend" class="muted">
+          <span class="legend-tp">TP · khớp đúng (nét liền)</span>
+          <span class="legend-fp">FP · hộp dư / sai lớp (nét chấm-gạch)</span>
+          <span class="legend-fn">FN · bỏ sót (nét đứt)</span>
+          <p>
+            Khi bật màu lỗi, lớp phủ hiển thị cả hộp bỏ sót dù tắt nhãn tham
+            chiếu. Ghép trực quan ưu tiên IoU cao nhất; thống kê bên dưới lấy từ
+            kết quả benchmark và có thể khác trong cảnh nhiều hộp chồng nhau.
+          </p>
+        </div>
+        <div class="canvas"><canvas id="canvas"></canvas></div>
+        <p id="image-status" role="status"></p>
+        <p id="image-metrics" class="muted" role="status"></p>
+      </section>
+      <section>
+        <h2>Ghi thời gian</h2>
+        <p>Chỉ đo thời gian trên trang /timer.html để tránh ghi đè phiên.</p>
+        <a class="btn" href="/timer.html">Mở timer</a>
+      </section>
+    </main>
+    <footer>
+      M49 · Kết quả phụ thuộc dataset, checkpoint và quy trình được ghi trong
+      từng run.
+    </footer>
+    <script src="/auth.js"></script>
+    <script src="/app.js"></script>
+  </body>
+</html>

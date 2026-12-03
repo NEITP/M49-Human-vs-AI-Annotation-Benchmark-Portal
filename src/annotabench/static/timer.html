@@ -1,1 +1,64 @@
-<!doctype html><!-- Timer theo block: định danh annotator/workflow/block, đồng hồ hoạt động, nút bắt đầu/dừng/hoàn tất và trạng thái lưu. --><html lang="vi"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>M49 Timer</title><link rel="stylesheet" href="/style.css"><body><main><p><a href="/workflow.html">M49</a></p><section id="timer"><h2>Ghi thời gian gán nhãn</h2><p>Chạy timer theo block CVAT. Tạm dừng khi nghỉ hoặc xử lý công việc khác. Xuất CSV cuối mỗi block và ghép các dòng theo session_id.</p><div class="controls"><label>Annotator <input id="annotator" value="" disabled maxlength="20"></label><label>Workflow <select id="timing-workflow"><option value="manual">Manual</option><option value="ai_assisted">AI-assisted</option></select></label><label>Block <input id="block" value="block-1" maxlength="40"></label></div><p id="clock">0.0 phút hoạt động</p><button id="start" disabled>Bắt đầu</button> <button id="pause" disabled>Tạm dừng</button> <button id="finish" disabled>Hoàn tất và tải CSV</button><p id="timer-status" role="status"></p></section></main><script src="/auth.js"></script><script src="/timer.js"></script><script src="/timer-identity.js"></script></body></html>
+<!doctype html>
+<!-- Timer theo block: định danh annotator/workflow/block, đồng hồ hoạt động, nút bắt đầu/dừng/hoàn tất và trạng thái lưu. -->
+<html lang="vi">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>M49 Timer</title>
+  <link rel="stylesheet" href="/style.css" />
+  <body>
+    <header>
+      <a href="/workflow.html">
+        AnnotaBench
+        <span>M49 · ĐO THỜI GIAN</span>
+      </a>
+      <nav>
+        <a href="/workflow.html">Quy trình</a>
+        <a href="/" data-manager hidden>Benchmark</a>
+        <a
+          data-cvat
+          href="http://localhost:8080/tasks"
+          target="_blank"
+          rel="noopener"
+        >
+          CVAT
+        </a>
+      </nav>
+    </header>
+    <main>
+      <section id="timer">
+        <h2>Ghi thời gian gán nhãn</h2>
+        <p>
+          Chạy timer theo block CVAT. Tạm dừng khi nghỉ hoặc xử lý công việc
+          khác. Hoàn tất để lưu máy chủ; CSV dự phòng được tải khi chưa gửi
+          được.
+        </p>
+        <div class="controls">
+          <label>
+            Annotator
+            <input id="annotator" value="" disabled maxlength="20" />
+          </label>
+          <label>
+            Workflow
+            <select id="timing-workflow">
+              <option value="manual">Manual</option>
+              <option value="ai_assisted">AI-assisted</option>
+            </select>
+          </label>
+          <label>
+            Block
+            <select id="block"></select>
+          </label>
+        </div>
+        <p id="timer-badge" class="badge idle" role="status">CHƯA CHẠY</p>
+        <p id="clock">00:00</p>
+        <button id="start" disabled>Bắt đầu</button>
+        <button id="pause" disabled>Tạm dừng</button>
+        <button id="finish" disabled>Hoàn tất</button>
+        <p id="timer-status" role="status"></p>
+      </section>
+    </main>
+    <script src="/auth.js"></script>
+    <script src="/timer.js"></script>
+    <script src="/timer-identity.js"></script>
+  </body>
+</html>

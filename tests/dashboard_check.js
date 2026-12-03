@@ -18,6 +18,7 @@ class Element {
 }
 const nodes = Object.fromEntries([...html.matchAll(/id="([^"]+)"/g)].map(match => [match[1], new Element('fixture')]));
 nodes.class.value = 'overall';
+nodes['image-sort'].value = 'default';
 // Cô lập mã dashboard với dữ liệu và API giả.
 const context = vm.createContext({
   document: {getElementById: id => nodes[id], createElement: tag => new Element(tag)},
@@ -165,7 +166,7 @@ if (scenario === 'full') {
 // Ghi nhận lệnh canvas để kiểm tra màu lỗi và chỉ số theo ảnh.
 } else if (scenario === 'viewer') {
   const calls = [];
-  const ctx = {drawImage() {}, clearRect() {}, strokeRect(...args) {calls.push([this.strokeStyle, ...args]);}, fillText(text) {calls.push(text);}, setLineDash(dash) {calls.push(Array.from(dash));}};
+  const ctx = {drawImage() {}, clearRect() {}, measureText(text) {return {width: text.length * 8};}, fillRect(...args) {calls.push(['background', this.fillStyle, ...args]);}, strokeRect(...args) {calls.push([this.strokeStyle, ...args]);}, fillText(text) {assert.equal(this.fillStyle, '#ffffff'); calls.push(text);}, setLineDash(dash) {calls.push(Array.from(dash));}};
   nodes.canvas.getContext = () => ctx;
   nodes.run.value = 'run'; nodes.image.value = '7'; nodes.workflow.value = 'manual'; nodes.gt.checked = true;
   nodes['error-mode'].checked = true;
@@ -179,9 +180,13 @@ if (scenario === 'full') {
   assert.ok(calls.some(call => Array.isArray(call) && call[0] === '#dc2626'));
   assert.ok(calls.some(call => Array.isArray(call) && call[0] === '#d97706'));
   assert.ok(calls.some(call => JSON.stringify(call) === '[6,4]'));
+  assert.ok(calls.some(call => JSON.stringify(call) === '[10,4,2,4]'));
+  assert.ok(calls.some(call => call[0] === 'background'));
+  assert.equal(nodes.gt.disabled, true);
   assert.deepEqual(calls.at(-1), []);
   for (const prefix of ['TP car', 'FP truck', 'FN bus']) assert.ok(calls.includes(prefix));
   calls.length = 0; nodes['error-mode'].checked = false; await nodes['error-mode'].onchange();
+  assert.equal(nodes.gt.disabled, false);
   for (const color of ['#29dc83', '#44aaff']) assert.ok(calls.some(call => Array.isArray(call) && call[0] === color));
   delete fixture.metrics.manual.per_image; await vm.runInContext('draw()', context);
   assert.equal(nodes['image-metrics'].textContent, 'TP N/A · FP N/A · FN N/A · F1 N/A · Matched IoU N/A');
@@ -195,6 +200,91 @@ if (scenario === 'full') {
   assert.match(nodes['image-metrics'].textContent, /TP N\/A/);
   nodes.workflow.value = 'manual'; nodes.image.value = '99'; await nodes.image.onchange();
   assert.match(nodes['image-metrics'].textContent, /TP N\/A/);
+} else if (scenario === 'kpis') {
+  fixture.metrics.ai_assisted.overall.f1 = .789;
+  fixture.provenance = {config: {currency: 'VND'}};
+  fixture.metrics.manual.resources.cost = 60;
+  fixture.metrics.ai_assisted.resources.cost = 40;
+  render(fixture);
+  assert.equal(nodes['kpi-cards'].children.length, 4);
+  assert.match(nodes['kpi-cards'].textContent, /\+0\.015.*CI 95% -0\.100 … \+0\.100/);
+  assert.match(nodes['kpi-cards'].textContent, /1\.50×.*0\.500 phút\/ảnh/);
+  assert.match(nodes['kpi-cards'].textContent, /Manual 30\.000 VND.*AI-assisted 20\.000 VND/);
+  assert.match(nodes['kpi-cards'].textContent, /0\.250 \/ 0\.200/);
+  assert.equal(rows('metrics')[1][6], '—');
+  assert.equal(rows('metrics')[0][8], '60.000 VND');
+  assert.equal(nodes.metrics.children[2].children[3].className, 'best-value');
+  for (const row of nodes.metrics.children) assert.equal(row.children[1].className, 'best-value');
+  assert.equal(nodes.metrics.children[2].children[6].className, 'best-value');
+  assert.notEqual(nodes.metrics.children[1].children[6].className, 'best-value');
+  assert.ok(vm.runInContext('buildSummaryCsv(current,"overall")', context).includes('"ai_prelabel","0.8","0.75","0.774","0.9","0.6","0"'));
+  fixture.metrics.ai_assisted.overall.f1 = .7; render(fixture);
+  assert.match(nodes['kpi-cards'].textContent, /-0\.074/);
+  render({}); assert.match(nodes['kpi-cards'].textContent, /N\/A/);
+  fixture.metrics.manual.resources.currency = 'USD'; render(fixture);
+  assert.equal(rows('metrics')[0][8], '60.000 USD');
+  delete fixture.provenance; delete fixture.metrics.manual.resources.currency;
+  render(fixture); assert.equal(rows('metrics')[0][8], '60.000');
+} else if (scenario === 'navigation') {
+  render(fixture);
+  vm.runInContext('draw = async () => { navigationDraws++; }; var navigationDraws = 0;', context);
+  context.imagesFixture = [{id: 1, file_name: 'one'}, {id: 2, file_name: 'two'}, {id: 3, file_name: 'missing'}, {id: 4, file_name: 'zero'}];
+  fixture.metrics.manual.per_image = [{image_id:1,tp:2,fp:0,fn:0}, {image_id:2,tp:1,fp:2,fn:3}, {image_id:4,tp:0,fp:0,fn:0}];
+  nodes.workflow.value = 'manual';
+  vm.runInContext('runImages = imagesFixture; updateImageOptions()', context);
+  assert.equal(nodes.image.value, '1'); assert.equal(nodes['image-counter'].textContent, '1 / 4');
+  assert.equal(nodes['prev-image'].disabled, true);
+  nodes['image-sort'].value = 'f1_asc'; await nodes['image-sort'].onchange();
+  assert.deepEqual(nodes.image.children.map(o=>o.value), ['2','1','3','4']);
+  assert.equal(nodes.image.value, '1');
+  assert.match(nodes.image.children[0].textContent, /F1 0.286 · FN 3 · FP 2/);
+  for (const mode of ['fn_desc','fp_desc']) {nodes['image-sort'].value=mode; await nodes['image-sort'].onchange(); assert.equal(nodes.image.children[0].value,'2');}
+  nodes['image-sort'].value='default'; await nodes['image-sort'].onchange();
+  await nodes['next-image'].onclick(); assert.equal(nodes.image.value,'2');
+  const event = key => ({key,preventDefault(){}});
+  for (const tagName of ['INPUT','TEXTAREA','SELECT']) {
+    context.document.activeElement={tagName}; context.document.onkeydown(event('ArrowRight')); assert.equal(nodes.image.value,'2');
+  }
+  context.document.activeElement={tagName:'BUTTON'};
+  context.document.onkeydown(event('ArrowLeft')); assert.equal(nodes.image.value,'1');
+  context.document.onkeydown(event('ArrowLeft')); assert.equal(nodes.image.value,'1');
+  nodes.workflow.value='ai_assisted'; await nodes.workflow.onchange(); assert.equal(nodes.image.children[0].textContent,'one');
+  vm.runInContext('runImages=[]; updateImageOptions()',context); assert.equal(nodes['image-counter'].textContent,'0 / 0');
+} else if (scenario === 'parallel') {
+  const pending = {}, imageLoads = [], strokes = [], texts = [];
+  nodes.canvas.getContext=()=>({drawImage(img){strokes.push(img.src);},clearRect(){},strokeRect(){},fillText(text){texts.push(text);},setLineDash(){},measureText(){return {width:20};},fillRect(){}});
+  context.fetch = url => new Promise(resolve => {pending[url]=data=>resolve({ok:true,json:async()=>data});});
+  context.Image = class {set src(value){this.url=value;imageLoads.push(value);} get src(){return this.url;} async decode(){}};
+  nodes.run.value='r'; nodes.workflow.value='manual'; nodes.gt.checked=true;
+  const load=nodes.run.onchange();
+  assert.ok(pending['/runs/r/metrics']); assert.ok(pending['/runs/r/images']);
+  pending['/runs/r/metrics'](fixture); pending['/runs/r/images']([{id:1,file_name:'a'},{id:2,file_name:'b'}]);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.ok(pending['/runs/r/images/1']); assert.ok(imageLoads.includes('/runs/r/images/1/file'));
+  pending['/runs/r/images/1']({image:{width:320,height:240},categories:[{id:19,name:'custom'}],annotations:{manual:[{category_id:19,bbox:[0,0,10,10]}]}});
+  await load;
+  assert.ok(texts.includes('custom')); assert.equal(nodes.canvas.width,320);
+  assert.ok(imageLoads.includes('/runs/r/images/2/file'));
+  nodes.image.value='1'; const old=nodes.image.onchange();
+  nodes.image.value='2'; const fresh=nodes.image.onchange();
+  pending['/runs/r/images/2']({image:{width:1280,height:720},annotations:{}}); await fresh;
+  const count=strokes.length;
+  pending['/runs/r/images/1']({image:{width:1,height:1},annotations:{}}); await old;
+  assert.equal(strokes.length,count); assert.equal(nodes.canvas.width,1280);
+} else if (scenario === 'reference') {
+  const referenceSource=fs.readFileSync('src/annotabench/static/reference.js','utf8');
+  const refNodes=Object.fromEntries(['image','image-counter','prev-image','next-image','hash','canvas','status'].map(id=>[id,new Element('div')]));
+  const backgrounds=[], texts=[];
+  refNodes.canvas.getContext=()=>({drawImage(){},strokeRect(){},measureText(){return {width:25};},fillRect(...args){backgrounds.push(args);},fillText(text){assert.equal(this.fillStyle,'#ffffff');texts.push(text);}});
+  const ref={images:[{id:1,file_name:'a',width:320,height:240},{id:2,file_name:'b',width:1280,height:720}],categories:[{id:9,name:'custom'}],annotations:[{image_id:1,category_id:9,bbox:[0,0,10,10]}]};
+  const doc={getElementById:id=>refNodes[id],createElement:tag=>new Element(tag)};
+  const refContext=vm.createContext({document:doc,location:{search:'?split=final'},URLSearchParams,Image:class {async decode(){}},fetch:async()=>({ok:true,json:async()=>({reference:ref,reference_sha256:'hash'})})});
+  vm.runInContext(referenceSource,refContext); await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(refNodes['image-counter'].textContent,'1 / 2'); assert.ok(backgrounds.length); assert.ok(texts.includes('custom'));
+  await refNodes['next-image'].onclick(); assert.equal(refNodes['image-counter'].textContent,'2 / 2'); assert.equal(refNodes['next-image'].disabled,true);
+  for(const tagName of ['INPUT','TEXTAREA','SELECT']) {doc.activeElement={tagName};doc.onkeydown({key:'ArrowLeft',preventDefault(){}});assert.equal(refNodes.image.value,'2');}
+  doc.activeElement={tagName:'BODY'}; doc.onkeydown({key:'ArrowLeft',preventDefault(){}}); assert.equal(refNodes.image.value,'1');
+  assert.doesNotMatch(referenceSource,/\.innerHTML\b|\.insertAdjacentHTML\b|method\s*:/);
 } else { throw Error(`Unknown scenario: ${scenario}`); }
 console.log(`dashboard ${scenario} passed`);
 }

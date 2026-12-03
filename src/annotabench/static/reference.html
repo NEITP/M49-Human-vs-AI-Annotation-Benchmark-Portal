@@ -1,1 +1,28 @@
-<!doctype html><!-- Viewer tham chiếu chỉ đọc: hash phiên bản, bộ chọn ảnh và canvas hỗ trợ người phụ trách review trước audit. --><html lang="vi"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>M49 · Reference A5</title><link rel="stylesheet" href="/style.css"><main><section class="intro"><p><a href="/workflow.html">Quay lại workflow</a></p><h1>Tham chiếu · A5</h1><p>Chỉ người phụ trách được truy cập. Kiểm tra nhãn trên ảnh trước khi xác nhận audit. Trang này không tự sửa nhãn hay ký audit.</p><p id="hash"></p><label>Ảnh <select id="image"></select></label><p id="status" role="status"></p><canvas id="canvas"></canvas></section></main><script src="/auth.js"></script><script src="/reference.js"></script></html>
+<!doctype html>
+<!-- Viewer tham chiếu chỉ đọc: hash phiên bản, bộ chọn ảnh và canvas hỗ trợ người phụ trách review trước audit. -->
+<html lang="vi">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>M49 · Reference A5</title>
+  <link rel="stylesheet" href="/style.css" />
+  <main>
+    <section class="intro">
+      <p><a href="/workflow.html">Quay lại workflow</a></p>
+      <h1>Tham chiếu · A5</h1>
+      <p>
+        Chỉ người phụ trách được truy cập. Kiểm tra nhãn trên ảnh trước khi xác
+        nhận audit. Trang này không tự sửa nhãn hay ký audit.
+      </p>
+      <p id="hash"></p>
+      <label>
+        Ảnh
+        <select id="image"></select>
+      </label>
+      <div class="controls"><button id="prev-image" disabled>← Trước</button><span id="image-counter" role="status">0 / 0</span><button id="next-image" disabled>Sau →</button></div>
+      <p id="status" role="status"></p>
+      <canvas id="canvas"></canvas>
+    </section>
+  </main>
+  <script src="/auth.js"></script>
+  <script src="/reference.js"></script>
+</html>

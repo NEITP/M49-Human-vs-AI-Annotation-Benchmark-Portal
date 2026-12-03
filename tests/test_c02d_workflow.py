@@ -258,3 +258,74 @@ def test_main_atomic_plan_and_worklist_preserve_old_outputs(tmp_path, monkeypatc
         assert worklist.read_text(encoding='utf-8-sig').startswith('annotator,workflow,block,url')
         assert not (root / 'plan.json.tmp').exists()
         assert not (root / 'worklist.csv.tmp').exists()
+
+
+@pytest.mark.parametrize('source', ['json', 'csv'])
+def test_task_timing_flags_and_image_counts(portal, monkeypatch, source):
+    reference, assignment = sample()
+    write_json(api.AUTOMATION.parent / 'data/pilot.reference.json', reference)
+    write_json(api.AUTOMATION.parent / 'data/assignments.json', assignment)
+    row = dict(annotator='A1', workflow='manual', block='pilot_A1_manual', active_seconds=3)
+    folder = api.AUTOMATION / 'pilot'
+    if source == 'json':
+        write_json(folder / 'timing_sessions/valid.json', row)
+        write_json(folder / 'timing_sessions/zero.json', dict(row, annotator='A2', active_seconds=0))
+        (folder / 'timing_sessions/broken.json').write_text('{', encoding='utf-8')
+        write_json(folder / 'timing_sessions/not-object.json', [])
+    else:
+        import csv
+        with (folder / 'timings.csv').open('w', newline='', encoding='utf-8') as target:
+            writer = csv.DictWriter(target, fieldnames=list(row))
+            writer.writeheader()
+            writer.writerow(row)
+            writer.writerow(dict(row, annotator='A2', active_seconds='nan'))
+    for role in ('A5', 'A1', 'A2'):
+        monkeypatch.setattr(api, 'identity_for_request', lambda r: dict(role=role))
+        result = portal.get('/automation/status').json()
+        assert result['pilot']['image_count'] == result['final']['image_count'] == 2
+        tasks = result['pilot']['tasks']
+        assert all(isinstance(t['timing_recorded'], bool) for t in tasks)
+        assert sum(t['timing_recorded'] for t in tasks) == (0 if role == 'A2' else 1)
+        if role != 'A5':
+            assert all(t['annotator'] == role for t in tasks)
+            assert 'reference_sha256' not in result['pilot']
+
+
+def test_workflow_polling_focus_and_new_rendering():
+    script = r"""
+const fs=require('fs'),vm=require('vm'),assert=require('assert');
+class Element {
+ constructor(tag){this.tag=tag;this.children=[];this.style={};this.textContent='';}
+ append(...items){this.children.push(...items);}
+ replaceChildren(){this.children=[];}
+ contains(active){return active===this.active;}
+}
+const root=new Element('main'),events={};let calls=0;
+const group={image_count:7,status:{status:'evaluated'},audit_current:true,inference_config:{conf:0.25},tasks:[{step:1,annotator:'A1',workflow:'manual',block:'pilot_A1_manual',url:'/tasks/1',timing_recorded:true}]};
+const data={pilot:group,final:{status:{status:'evaluated'},tasks:[]}};
+const doc={visibilityState:'visible',createElement:t=>new Element(t),getElementById:()=>root,addEventListener:(key,fn)=>events[key]=fn};
+const context={document:doc,URLSearchParams,setInterval(){},setTimeout:fn=>fn(),fetch:async()=>{calls++;return {ok:true,json:async()=>data};}};
+vm.createContext(context);vm.runInContext(fs.readFileSync(process.argv[1],'utf8'),context);
+setImmediate(async()=>{
+ const nodes=()=>{let all=[];function walk(n){all.push(n);n.children.forEach(walk);}walk(root);return all;};
+ assert(nodes().some(n=>n.textContent==='Pilot · 7 ảnh'));
+ assert(nodes().some(n=>n.textContent==='✓ Đã ghi timing'));
+ assert.equal(nodes().filter(n=>n.className==='btn').length,2);
+ assert(nodes().some(n=>n.tag==='table'));assert(!nodes().some(n=>n.tag==='pre'));
+ doc.createTextNode=text=>({textContent:text});
+ for(const audit of [true,false]){
+   const section=new Element('section');context.confirmation(section,audit?'/automation/audit/pilot':'/automation/final-lock',audit,'hash');
+   const form=section.children[0];for(const input of form.children.filter(n=>['input','textarea'].includes(n.tag)&&n.type!=='checkbox')){
+     assert(input.id);assert(form.children.some(n=>n.tag==='label'&&n.htmlFor===input.id));
+   }
+ }
+
+ const before=root.children[0];doc.activeElement={closest:()=>({})};root.active=doc.activeElement;
+ group.image_count=8;await vm.runInContext('load()',context);assert.equal(root.children[0],before);
+ doc.activeElement=null;events.focusout();assert(nodes().some(n=>n.textContent==='Pilot · 8 ảnh'));
+ doc.visibilityState='hidden';const count=calls;await vm.runInContext('load()',context);assert.equal(calls,count);
+});
+"""
+    path = Path(__file__).resolve().parents[1] / 'src/annotabench/static/workflow.js'
+    result = subprocess.run(['node', '-e', script, str(path)], capture_output=True, text=True, encoding='utf-8')
+    assert result.returncode == 0, result.stderr

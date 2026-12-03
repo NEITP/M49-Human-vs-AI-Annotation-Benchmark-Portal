@@ -11,8 +11,8 @@ import annotabench.api as api
 
 
 ROOT = Path(__file__).resolve().parents[1]
-OLD_IDS = "run status comparison metrics bars correction notes class download viewer image workflow gt canvas image-status timer annotator timing-workflow block clock start pause finish timer-status".split()
-NEW_IDS = "speed-summary timeofday-body annotator-timing-body block-timing-body operating-summary time-bars correction-bars download-csv error-mode image-metrics error-legend".split()
+OLD_IDS = "run status comparison metrics bars correction notes class download viewer image workflow gt canvas image-status".split()
+NEW_IDS = "kpi-cards prev-image next-image image-counter image-sort timeofday-section timing-section speed-summary timeofday-body annotator-timing-body block-timing-body operating-summary time-bars correction-bars download-csv error-mode image-metrics error-legend".split()
 
 
 # Phân tích HTML để kiểm tra ID duy nhất, thứ tự script và điều khiển cần thiết.
@@ -41,7 +41,7 @@ def test_dashboard_page_for_a5(path, monkeypatch):
     page.feed(response.text)
     assert set(OLD_IDS + NEW_IDS) <= set(page.ids)
     assert len(page.ids) == len(set(page.ids))
-    assert page.scripts == ["/auth.js", "/app.js", "/timer-identity.js"]
+    assert page.scripts == ["/auth.js", "/app.js"]
     assert page.attributes["error-mode"]["type"] == "checkbox"
     assert "checked" not in page.attributes["error-mode"]
     assert page.attributes["image-metrics"]["role"] == "status"
@@ -52,10 +52,45 @@ def test_dashboard_page_for_a5(path, monkeypatch):
 
 
 # Chạy từng kịch bản VM để kiểm tra render, xuất CSV và lớp phủ lỗi hộp.
-@pytest.mark.parametrize("scenario", ["full", "legacy", "xss", "csv", "boxes", "operating", "viewer"])
+@pytest.mark.parametrize("scenario", ["full", "legacy", "xss", "csv", "boxes", "operating", "viewer", "kpis", "navigation", "parallel", "reference"])
 def test_dashboard_render(scenario):
     result = subprocess.run(
         ["node", "tests/dashboard_check.js", scenario], cwd=ROOT,
         capture_output=True, text=True, encoding="utf-8",
     )
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_dashboard_layout_contract():
+    html = (ROOT / 'src/annotabench/static/index.html').read_text(encoding='utf8')
+    css = (ROOT / 'src/annotabench/static/style.css').read_text(encoding='utf8')
+    assert '<nav class="subnav"' in html
+    for target in ['comparison', 'timeofday-section', 'timing-section', 'viewer']:
+        assert f'href="#{target}"' in html
+    assert html.index('id="class"') < html.index('id="metrics"')
+    assert 'position: sticky' in css and 'top: 0' in css
+    assert 'width: auto' in css and 'max-width: 100%' in css
+    assert 'nét chấm-gạch' in html and 'nét đứt' in html
+
+
+def test_dashboard_uses_dedicated_timer():
+    script = (ROOT / "src/annotabench/static/app.js").read_text(encoding="utf-8")
+    html = (ROOT / "src/annotabench/static/index.html").read_text(encoding="utf-8")
+    assert "annotabench-timer" not in script
+    assert 'href="/timer.html"' in html
+
+
+def test_vietnamese_errors_and_shared_styles():
+    script = r"""
+const fs=require('fs'),vm=require('vm'),assert=require('assert');
+const source=fs.readFileSync('src/annotabench/static/login.js','utf8').split('// Gửi form')[0];
+const context={};vm.createContext(context);vm.runInContext(source,context);
+for(const message of ['Invalid credentials or CVAT unavailable','Account is not enrolled for this portal','Too many sign-in attempts','Username and password required','Sign in required','A5 access required','CSRF validation failed','Timing is locked after split evaluation; existing timings preserved','Session ID already contains different timing; original preserved','Session must match a CVAT block from the workflow page','Cannot submit timing for another annotator','Valid session UUID','Reference changed','Finish the pilot benchmark','HTTP 401','HTTP 403','HTTP 404','HTTP 409','HTTP 422','HTTP 500','offline']){
+ const translated=context.m49ErrorMessage(message);assert(!translated.includes(message));assert(/[àáảãạăâđêôơư]/i.test(translated));
+}
+"""
+    result = subprocess.run(['node', '-e', script], cwd=ROOT, capture_output=True, text=True, encoding='utf-8')
+    assert result.returncode == 0, result.stderr
+    css = (ROOT / 'src/annotabench/static/style.css').read_text(encoding='utf-8')
+    assert 'main a {' in css and 'text-decoration: underline' in css
+    assert '#session-expired {' in css and 'header nav button' in css

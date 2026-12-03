@@ -114,3 +114,45 @@ def test_reference_and_audit_require_manager_and_record_authenticated_identity(e
     assert enrolled.post('/automation/audit/pilot',json=payload,headers=headers).status_code==200
     recorded=read_json(api.AUTOMATION/'pilot/reference_audit.json')
     assert recorded['reviewer']=='manager' and recorded['reviewer_id']==15
+
+
+def test_static_cache_and_gzip_preserve_security(monkeypatch):
+    monkeypatch.setattr(api, 'identity_for_request', lambda r: dict(role='A5'))
+    client = TestClient(api.app)
+    for path in ('/style.css', '/app.js'):
+        response = client.get(path, headers={'Accept-Encoding': 'gzip'})
+        assert response.headers['Cache-Control'] == 'private, no-cache'
+        assert response.headers['Content-Encoding'] == 'gzip'
+        assert response.headers['X-Content-Type-Options'] == 'nosniff'
+        assert response.headers['X-Frame-Options'] == 'DENY'
+        assert response.headers.get('etag')
+    for path in ('/', '/timer.html', '/login.html', '/health', '/automation/status'):
+        assert client.get(path).headers['Cache-Control'] == 'no-store'
+
+
+def test_denied_requests_are_never_cached(monkeypatch):
+    monkeypatch.setattr(api, 'identity_for_request', lambda r: None)
+    response = TestClient(api.app).get('/automation/status')
+    assert response.status_code == 401
+    assert response.headers['Cache-Control'] == 'no-store'
+    assert response.headers['X-Content-Type-Options'] == 'nosniff'
+    assert response.headers['X-Frame-Options'] == 'DENY'
+
+
+def test_logout_button_prefers_header_navigation():
+    import subprocess
+    script = r"""
+const fs=require('fs'),vm=require('vm'),assert=require('assert');
+const source=fs.readFileSync('src/annotabench/static/auth.js','utf8');
+(async()=>{for(const hasNav of [true,false]){
+ let navButtons=[],bodyButtons=[];
+ const doc={getElementById:()=>null,querySelectorAll:()=>[],createElement:()=>({}),body:{prepend:n=>bodyButtons.push(n)}};
+ if(hasNav)doc.querySelector=()=>({append:n=>navButtons.push(n)});
+ const context={document:doc,window:{fetch:async()=>({ok:true,json:async()=>({role:'A5',username:'fixture',cvat_url:'/cvat'})})},location:{href:'https://portal.test/',origin:'https://portal.test'},URL};
+ vm.createContext(context);vm.runInContext(source,context);await new Promise(setImmediate);
+ assert.equal(navButtons.length,hasNav?1:0);assert.equal(bodyButtons.length,hasNav?0:1);
+ assert.equal((navButtons[0]||bodyButtons[0]).textContent,'Đăng xuất · fixture');
+}})().catch(e=>{console.error(e);process.exitCode=1;});
+"""
+    result = subprocess.run(['node', '-e', script], capture_output=True, text=True, encoding='utf-8')
+    assert result.returncode == 0, result.stderr

@@ -5,12 +5,14 @@ import csv
 import math
 import threading
 import uuid
+import functools
 from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.middleware.gzip import GZipMiddleware
 
 from .data import WORKFLOWS, digest, file_hash, read_json, write_json
 from .references import current_audit, manifest_hash
@@ -19,6 +21,7 @@ identity_for_request = access.identity
 check_csrf = access.valid_csrf
 
 app = FastAPI(title="AnnotaBench", version="0.1.0")
+app.add_middleware(GZipMiddleware, minimum_size=1000)
 ROOT = Path(os.environ.get("ANNOTABENCH_RUNS", "artifacts/runs")).resolve()
 IMAGES = Path(os.environ.get("ANNOTABENCH_IMAGES", "artifacts/images")).resolve()
 STATIC = Path(__file__).parent / "static"
@@ -48,38 +51,45 @@ def is_demo_request(request):
 @app.middleware("http")
 async def access_control(request, call_next):
     path = request.url.path
+    def secured(response):
+        response.headers["Cache-Control"] = (
+            "private, no-cache" if response.status_code == 200 and path.endswith((".css", ".js"))
+            else "no-store"
+        )
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
+        return response
+
     public = {"/health", "/login.html", "/login.js", "/style.css", "/auth/login"}
     demo = is_demo_request(request)
     if demo:
         # Demo chỉ đọc, kể cả route login công khai, để không phát sinh ghi qua CVAT.
         if request.method not in ("GET", "HEAD", "OPTIONS"):
-            return JSONResponse({"detail": "Demo mode is read-only"}, status_code=403)
+            return secured(JSONResponse({"detail": "Demo mode is read-only"}, status_code=403))
         if (path == "/automation/reference" or path.startswith("/automation/reference/")
                 or path in ("/reference.html", "/reference.js")):
-            return JSONResponse({"detail": "Reference endpoints disabled in demo mode"}, status_code=403)
+            return secured(JSONResponse({"detail": "Reference endpoints disabled in demo mode"}, status_code=403))
         request.state.actor = {"id": 0, "username": "demo_viewer", "role": "A5", "csrf": ""}
     if request.method not in ("GET", "HEAD", "OPTIONS"):
         # Origin được gửi lên phải khớp Portal; thao tác ghi có phiên còn phải qua CSRF bên dưới.
         origin = request.headers.get("origin")
         if origin and origin != str(request.base_url).rstrip("/"):
-            return JSONResponse({"detail": "Cross-origin write rejected"}, status_code=403)
+            return secured(JSONResponse({"detail": "Cross-origin write rejected"}, status_code=403))
     if path not in public and not demo:
         actor = identity_for_request(request)
         if actor is None:
             if path in ("/", "/workflow.html", "/timer.html", "/index.html"):
-                return RedirectResponse("/login.html", status_code=303)
-            return JSONResponse({"detail": "Sign in required"}, status_code=401)
+                return secured(RedirectResponse("/login.html", status_code=303))
+            return secured(JSONResponse({"detail": "Sign in required"}, status_code=401))
         participant = {"/auth/me", "/auth/logout", "/auth.js", "/workflow.html", "/workflow.js", "/timer.html", "/timer.js", "/timer-identity.js", "/automation/status", "/automation/timings"}
         if path not in participant and actor["role"] != "A5":
-            return JSONResponse({"detail": "A5 access required"}, status_code=403)
+            return secured(JSONResponse({"detail": "A5 access required"}, status_code=403))
         if request.method not in ("GET", "HEAD", "OPTIONS") and not check_csrf(request, actor):
-            return JSONResponse({"detail": "CSRF validation failed"}, status_code=403)
+            return secured(JSONResponse({"detail": "CSRF validation failed"}, status_code=403))
         request.state.actor = actor
     response = await call_next(request)
-    response.headers["Cache-Control"] = "no-store"
-    response.headers["X-Content-Type-Options"] = "nosniff"
-    response.headers["X-Frame-Options"] = "DENY"
-    return response
+    return secured(response)
+
 
 
 # Tạo cookie HttpOnly/SameSite strict sau xác thực CVAT; Secure khi dùng HTTPS.
@@ -141,6 +151,40 @@ def automation_status(request: Request):
                  for task in state["tasks"].values()]
         assignment_path = AUTOMATION.parent / "data" / ("assignments.json" if split == "final" else "pilot.assignments.json")
         block_order = read_json(assignment_path).get("block_order", {}) if assignment_path.is_file() else {}
+        # Chỉ xuất số lượng ảnh, không xuất nội dung reference cho annotator.
+        reference_path = AUTOMATION.parent / "data" / f"{split}.reference.json"
+        image_count = None
+        if reference_path.is_file():
+            image_count = len(read_json(reference_path).get("images", []))
+        else:
+            image_ids = set()
+            for task in state["tasks"].values():
+                image_ids.update(task.get("image_ids", []))
+                image_ids.update(im["id"] for im in task.get("images", []) if isinstance(im, dict) and "id" in im)
+            if assignment_path.is_file():
+                image_ids.update(row["image_id"] for row in read_json(assignment_path).get("assignments", []) if "image_id" in row)
+            if image_ids:
+                image_count = len(image_ids)
+        measured = set()
+        records = []
+        for session_path in (folder / "timing_sessions").glob("*.json"):
+            try:
+                records.append(read_json(session_path))
+            except (ValueError, OSError):
+                continue
+        csv_path = folder / "timings.csv"
+        if csv_path.is_file():
+            with csv_path.open(encoding="utf-8-sig", newline="") as source:
+                records.extend(csv.DictReader(source))
+        for record in records:
+            try:
+                active = float(record["active_seconds"])
+                if math.isfinite(active) and active > 0:
+                    measured.add(tuple(record[key] for key in ("annotator", "workflow", "block")))
+            except (KeyError, ValueError, TypeError):
+                continue
+        for task in tasks:
+            task["timing_recorded"] = tuple(task.get(key) for key in ("annotator", "workflow", "block")) in measured
         public = os.environ.get("ANNOTABENCH_CVAT_PUBLIC", "http://localhost:8080").rstrip("/")
         for task in tasks:
             task["url"] = f"{public}/tasks/{task['id']}"
@@ -148,13 +192,13 @@ def automation_status(request: Request):
             if isinstance(order, list) and task.get("workflow") in order:
                 task["step"] = order.index(task["workflow"]) + 1
         tasks.sort(key=lambda t: (t.get("annotator", ""), t.get("step", 99), t.get("workflow", "")))
-        result[split] = {"status": status, "tasks": tasks}
+        result[split] = {"status": status, "tasks": tasks, "image_count": image_count}
         if request.state.actor["role"] != "A5":
             own = [t for t in tasks if t["annotator"] == request.state.actor["role"]]
             own.sort(key=lambda t: (t.get("step", 99), t.get("workflow", "")))
             for task in own:
                 task.pop("initial_shapes", None)
-            result[split] = {"status": {"status": "assigned" if own else "not_started"}, "tasks": own}
+            result[split] = {"status": {"status": "assigned" if own else "not_started"}, "tasks": own, "image_count": image_count}
             continue
         watcher_path = folder / "watcher.json"
         if not watcher_path.is_file():
@@ -342,11 +386,44 @@ def lock_final(payload: dict, request: Request):
     return {"status": "final_locked", "inference": lock["inference"]}
 
 
+@functools.lru_cache(maxsize=128)
+def _cached_data_kind(path: str, mtime_ns: int, size: int):
+    return read_json(Path(path))["data_kind"]
+
+
+@functools.lru_cache(maxsize=32)
+def _cached_run(folder: str, mtimes_tuple: tuple):
+    sets = {name: read_json(Path(folder) / f"{name}.json")
+            for name in ["reference"] + WORKFLOWS}
+    reference = sets["reference"]
+    annotations_by_image = {}
+    for name, data in sets.items():
+        index = {}
+        for annotation in data["annotations"]:
+            index.setdefault(annotation["image_id"], []).append(annotation)
+        annotations_by_image[name] = index
+    return dict(images=reference["images"],
+                images_by_id={im["id"]: im for im in reference["images"]},
+                categories=reference.get("categories", []),
+                annotations_by_image=annotations_by_image)
+
+
+def _run_data(run_id: str):
+    folder = run_folder(run_id)
+    stats = [(folder / f"{name}.json").stat() for name in ["reference"] + WORKFLOWS]
+    return _cached_run(str(folder), tuple((s.st_mtime_ns, s.st_size) for s in stats))
+
+
 # Liệt kê run có ID hợp lệ; demo chỉ hiển thị dữ liệu tổng hợp.
 @app.get("/runs")
 def list_runs():
     paths = sorted(ROOT.glob("*/result.json")) if ROOT.exists() else []
-    runs = [{"run_id":p.parent.name,"data_kind":read_json(p)["data_kind"]} for p in paths if re.fullmatch(r"[a-f0-9]{64}", p.parent.name)]
+    runs = []
+    for path in paths:
+        if re.fullmatch(r"[a-f0-9]{64}", path.parent.name):
+            stat = path.stat()
+            runs.append(dict(run_id=path.parent.name, data_kind=_cached_data_kind(
+                str(path), stat.st_mtime_ns, stat.st_size)))
     if os.environ.get("ANNOTABENCH_DEMO") == "1":
         runs = [run for run in runs if run["data_kind"] == "synthetic_fixture"]
     return runs
@@ -361,24 +438,26 @@ def metrics(run_id: str):
 # Cung cấp manifest ảnh của run để giao diện chọn ảnh.
 @app.get("/runs/{run_id}/images")
 def images(run_id: str):
-    return read_json(run_folder(run_id) / "reference.json")["images"]
+    return _run_data(run_id)["images"]
 
 
 # Trả lớp phủ reference và ba workflow cho một ảnh; middleware bảo vệ quyền xem.
 @app.get("/runs/{run_id}/images/{image_id}")
 def detail(run_id: str, image_id: int):
-    folder = run_folder(run_id)
-    sets = {name:read_json(folder / f"{name}.json") for name in ["reference"]+WORKFLOWS}
-    image = next((im for im in sets["reference"]["images"] if im["id"] == image_id),None)
+    cached = _run_data(run_id)
+    image = cached["images_by_id"].get(image_id)
     if image is None:
         raise HTTPException(404,"Unknown image")
-    return dict(image=image,annotations={name:[a for a in data["annotations"] if a["image_id"]==image_id] for name,data in sets.items()})
+    return dict(image=image, categories=cached["categories"], annotations={
+        name: index.get(image_id, []) for name, index in cached["annotations_by_image"].items()})
 
 
 # Phục vụ ảnh gốc sau kiểm tra đường dẫn nằm trong thư mục cho phép.
 @app.get("/runs/{run_id}/images/{image_id}/file")
 def image_file(run_id: str, image_id: int):
-    image = detail(run_id,image_id)["image"]
+    image = _run_data(run_id)["images_by_id"].get(image_id)
+    if image is None:
+        raise HTTPException(404, "Unknown image")
     path = (IMAGES / image["file_name"]).resolve()
     if not path.is_relative_to(IMAGES) or not path.is_file():
         raise HTTPException(404,"Image file unavailable. Set ANNOTABENCH_IMAGES.")
