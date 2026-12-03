@@ -83,6 +83,15 @@
         <p id="speed-summary" role="status">Chọn run để xem tốc độ.</p>
         <div class="cards summary-charts">
           <article>
+            <h3>F1@.50 theo lớp</h3>
+            <div id="class-chart">Chọn run để xem biểu đồ.</div>
+          </article>
+          <article>
+            <h3>Khoảng tin cậy 95% của ΔF1</h3>
+            <p class="muted">AI-assisted − Manual</p>
+            <div id="ci-chart">Chọn run để xem khoảng tin cậy.</div>
+          </article>
+          <article>
             <h3>Thời gian người · phút hoạt động</h3>
             <div id="time-bars">
               Chưa có dữ liệu thời gian đo để vẽ biểu đồ.
@@ -188,24 +197,45 @@
             <input id="error-mode" type="checkbox" />
             Tô màu TP / FP / FN (IoU ≥ 0.50)
           </label>
+          <label><input id="compare-mode" type="checkbox" /> So sánh 2 workflow</label>
+          <label>Đối chiếu
+            <select id="compare-workflow" disabled>
+              <option value="manual">Manual</option>
+              <option value="ai_prelabel">AI-prelabel</option>
+              <option value="ai_assisted" selected>AI-assisted</option>
+            </select>
+          </label>
         </div>
         <p class="muted">
           Xanh lá là tham chiếu, xanh dương là workflow. Chỉ mở đối chiếu sau
           khi khóa bài nộp.
         </p>
         <div id="error-legend" class="muted">
-          <span class="legend-tp">TP · khớp đúng (nét liền)</span>
-          <span class="legend-fp">FP · hộp dư / sai lớp (nét chấm-gạch)</span>
-          <span class="legend-fn">FN · bỏ sót (nét đứt)</span>
+          <label class="legend-tp"><input type="checkbox" id="filter-tp" checked disabled />TP · khớp đúng (nét liền)</label>
+          <label class="legend-fp"><input type="checkbox" id="filter-fp" checked disabled />FP · hộp dư / sai lớp (nét chấm-gạch)</label>
+          <label class="legend-fn"><input type="checkbox" id="filter-fn" checked disabled />FN · bỏ sót (nét đứt)</label>
           <p>
             Khi bật màu lỗi, lớp phủ hiển thị cả hộp bỏ sót dù tắt nhãn tham
             chiếu. Ghép trực quan ưu tiên IoU cao nhất; thống kê bên dưới lấy từ
             kết quả benchmark và có thể khác trong cảnh nhiều hộp chồng nhau.
           </p>
         </div>
-        <div class="canvas"><canvas id="canvas"></canvas></div>
         <p id="image-status" role="status"></p>
-        <p id="image-metrics" class="muted" role="status"></p>
+        <div class="viewer-layout">
+          <div id="image-list" role="group" aria-label="Danh sách ảnh"></div>
+          <div class="canvas-grid" id="canvas-grid">
+            <div>
+              <h3 id="primary-canvas-title">Manual</h3>
+              <div class="canvas"><canvas id="canvas"></canvas></div>
+              <p id="image-metrics" class="muted" role="status"></p>
+            </div>
+            <div id="compare-pane" hidden>
+              <h3 id="compare-canvas-title">AI-assisted</h3>
+              <div class="canvas"><canvas id="canvas-compare"></canvas></div>
+              <p id="image-metrics-compare" class="muted" role="status"></p>
+            </div>
+          </div>
+        </div>
       </section>
       <section>
         <h2>Ghi thời gian</h2>

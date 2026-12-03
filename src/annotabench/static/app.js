@@ -104,7 +104,87 @@ function addBar(body, labelText, fraction, valueText) {
   body.append(row);
 }
 // Tách chỉ số seed CVAT khỏi AP ngưỡng thấp; hiển thị thời gian và các loại chỉnh sửa với mẫu số riêng.
+const workflowColors = { manual: "#2563eb", ai_prelabel: "#d97706", ai_assisted: "#0d9488" };
+const svgEl = (tag, attrs, text) => {
+  const node = typeof document.createElementNS === "function"
+    ? document.createElementNS("http://www.w3.org/2000/svg", tag)
+    : document.createElement(tag);
+  for (const [key, value] of Object.entries(attrs)) node.setAttribute?.(key, value);
+  if (text !== undefined) node.textContent = text;
+  return node;
+};
+
+function renderClassChart() {
+  const chart = $("class-chart");
+  const svg = svgEl("svg", {viewBox: "0 0 420 198", role: "img", "aria-label": "F1@.50 theo lớp và workflow"});
+  for (const tick of [0, 0.25, 0.5, 0.75, 1]) {
+    const y = 135 - tick * 120;
+    svg.append(svgEl("line", {x1: 35, x2: 414, y1: y, y2: y, stroke: "#e2e8f0"}),
+      svgEl("text", {x: 30, y: y + 4, "text-anchor": "end"}, tick.toFixed(tick === 0.25 || tick === 0.75 ? 2 : 1)));
+  }
+  let hasData = false;
+  names.forEach((name, group) => {
+    const center = 82 + group * 93;
+    svg.append(svgEl("text", {x: center, y: 154, "text-anchor": "middle"}, name));
+    Object.keys(labels).forEach((workflow, column) => {
+      const f1 = current.metrics?.[workflow]?.per_class?.[name]?.f1;
+      if (!valid(f1)) return;
+      hasData = true;
+      const height = f1 * 120;
+      const bar = svgEl("rect", {x: center - 29 + column * 21, y: 135 - height,
+        width: 17, height: Math.max(1, height), rx: 2, fill: workflowColors[workflow]});
+      bar.append(svgEl("title", {}, `${name} · ${labels[workflow]} · F1 ${number(f1)}`));
+      svg.append(bar);
+    });
+  });
+  if (!hasData) {
+    chart.textContent = "Chưa có dữ liệu theo lớp để vẽ biểu đồ.";
+    return;
+  }
+  Object.keys(labels).forEach((workflow, i) => {
+    const x = 40 + i * 126;
+    svg.append(svgEl("circle", {cx: x, cy: 181, r: 4, fill: workflowColors[workflow]}),
+      svgEl("text", {x: x + 10, y: 185}, labels[workflow]));
+  });
+  chart.replaceChildren(svg);
+}
+
+function measuredDelta() {
+  const manual = current.metrics?.manual?.overall?.f1;
+  const assisted = current.metrics?.ai_assisted?.overall?.f1;
+  return valid(manual) && valid(assisted) ? assisted - manual : null;
+}
+
+function renderCiChart() {
+  const chart = $("ci-chart");
+  const ci = current.paired_bootstrap?.percentile_95;
+  if (!Array.isArray(ci) || ci.length !== 2 || !ci.every(valid) || ci[0] > ci[1]) {
+    chart.textContent = "Chưa có khoảng tin cậy bootstrap.";
+    return;
+  }
+  const [low, high] = ci;
+  const delta = measuredDelta();
+  const bound = Math.max(Math.abs(low), Math.abs(high), Math.abs(delta)) || 1;
+  const x = value => 210 + 174 * value / bound;
+  const svg = svgEl("svg", {viewBox: "0 0 420 112", role: "img", "aria-label": "Khoảng tin cậy của chênh lệch F1"});
+  svg.append(svgEl("line", {x1: 36, x2: 384, y1: 52, y2: 52, stroke: "#cbd5e1"}),
+    svgEl("line", {x1: x(0), x2: x(0), y1: 24, y2: 76, stroke: "#64748b", "stroke-dasharray": "3 3"}),
+    svgEl("text", {x: x(0), y: 94, "text-anchor": "middle"}, "0"),
+    svgEl("line", {x1: x(low), x2: x(high), y1: 52, y2: 52, stroke: "#0d9488", "stroke-width": 5}));
+  [low, high].forEach((end, i) => svg.append(
+    svgEl("line", {x1: x(end), x2: x(end), y1: 42, y2: 62, stroke: "#0d9488"}),
+    svgEl("text", {x: x(end), y: i ? 77 : 33, "text-anchor": "middle"}, number(end))));
+  if (valid(delta)) svg.append(svgEl("circle", {cx: x(delta), cy: 52, r: 6, fill: "#0f4c81"}));
+  const caption = document.createElement("p");
+  caption.className = "muted";
+  const position = low > 0 ? "nằm hoàn toàn trên 0" : high < 0 ? "nằm hoàn toàn dưới 0" : "chứa 0";
+  caption.textContent = `ΔF1 đo được: ${number(delta)} · Khoảng tin cậy ${position}.`;
+  chart.replaceChildren(svg, caption);
+}
+
 function renderSummaryCharts() {
+  renderClassChart();
+  renderCiChart();
   const operating = current.ai_prelabel_operating?.overall;
   $("operating-summary").textContent = operating
     ? `Snapshot AI seed vào CVAT · cvat_seed_conf ${number(current.provenance?.config?.cvat_seed_conf)} · Precision ${number(operating.precision)} · Recall ${number(operating.recall)} · F1@.50 ${number(operating.f1)} · Matched IoU ${number(operating.matched_iou)}. Chỉ số AI-prelabel trong bảng chính vẫn giữ AP đầy đủ ở ngưỡng thấp.`
@@ -148,7 +228,7 @@ function renderSummaryCharts() {
       "Không có hộp AI ban đầu để vẽ phân bố chỉnh sửa.";
 }
 // Tính F1 và matched IoU theo ảnh từ TP/FP/FN và tổng IoU đã ghi trong run.
-function renderImageMetrics(id, workflow) {
+function renderImageMetrics(id, workflow, target = "image-metrics") {
   const q = current?.metrics?.[workflow]?.per_image?.find(
     (item) => String(item.image_id) === String(id),
   );
@@ -158,7 +238,7 @@ function renderImageMetrics(id, workflow) {
       : null;
   const f1 = denominator > 0 ? (2 * q.tp) / denominator : null;
   const matchedIou = q?.tp > 0 && q.iou_sum != null ? q.iou_sum / q.tp : null;
-  $("image-metrics").textContent =
+  $(target).textContent =
     `TP ${number(q?.tp, 0)} · FP ${number(q?.fp, 0)} · FN ${number(q?.fn, 0)} · F1 ${number(f1)} · Matched IoU ${number(matchedIou)}`;
 }
 // Gán textContent cho từng ô để dữ liệu được hiển thị an toàn như văn bản.
@@ -176,8 +256,7 @@ function renderKpis() {
   const manual = current.metrics?.manual ?? {}, assisted = current.metrics?.ai_assisted ?? {};
   const m = manual.resources ?? {}, a = assisted.resources ?? {};
   const signed = value => valid(value) ? (value >= 0 ? "+" : "") + number(value) : "N/A";
-  const delta = valid(manual.overall?.f1) && valid(assisted.overall?.f1)
-    ? assisted.overall.f1 - manual.overall.f1 : null;
+  const delta = measuredDelta();
   const ci = current.paired_bootstrap?.percentile_95;
   const speed = m.human_active_seconds > 0 && a.human_active_seconds > 0
     ? number(m.human_active_seconds / a.human_active_seconds, 2) + "×" : "N/A";
@@ -188,16 +267,18 @@ function renderKpis() {
     ? `${number(r.cost / r.image_count)} ${currency(r) || ""}`.trim() : "N/A";
   const c = current.correction ?? {};
   const cards = [
-    ["ΔF1 (AI-assisted − Manual)", signed(delta), `CI 95% ${Array.isArray(ci) && ci.length === 2 ? ci.map(signed).join(" … ") : "N/A"}`],
-    ["Speedup", speed, `Tiết kiệm ${number(saving)} phút/ảnh`],
+    ["ΔF1 (AI-assisted − Manual)", signed(delta), `CI 95% ${Array.isArray(ci) && ci.length === 2 ? ci.map(signed).join(" … ") : "N/A"}`, delta],
+    ["Speedup", speed, `Tiết kiệm ${number(saving)} phút/ảnh`, saving],
     ["Chi phí / ảnh", `Manual ${cost(m)}`, `AI-assisted ${cost(a)}`],
     ["Correction & Addition Rate", `${number(c.correction_rate)} / ${number(c.addition_rate)}`, "Chỉnh sửa / hộp AI ban đầu · Thêm / hộp cuối"],
   ];
   $("kpi-cards").replaceChildren();
-  for (const [title, value, detail] of cards) {
+  for (const [title, value, detail, change] of cards) {
     const card = document.createElement("article");
     for (const [tag, text] of [["h3", title], ["strong", value], ["p", detail]]) {
-      const node = document.createElement(tag); node.textContent = text; card.append(node);
+      const node = document.createElement(tag); node.textContent = text;
+      if (tag === "p") node.className = change > 0 ? "kpi-pos" : change < 0 ? "kpi-neg" : "kpi-neutral";
+      card.append(node);
     }
     $("kpi-cards").append(card);
   }
@@ -338,6 +419,7 @@ function render() {
       workflowLabel(key),
       ...display,
     ]);
+    metricRow.setAttribute?.("data-workflow", key);
     metricRows.push({key, values, row: metricRow});
     const row = document.createElement("div");
     row.className = "bar-row";
@@ -373,6 +455,7 @@ function render() {
 $("run").onchange = async () => {
   const request = ++runRequest;
   ++imageRequest;
+  frame = null;
   try {
     if (!$("run").value) return;
     const id = $("run").value;
@@ -409,67 +492,91 @@ $("download-csv").onclick = () => {
     );
 };
 // Vẽ ảnh gốc cùng hộp, bỏ phản hồi cũ khi người dùng đổi ảnh nhanh.
+function paintWorkflow(canvas, workflow, data, img) {
+  canvas.width = data.image.width;
+  canvas.height = data.image.height;
+  const ctx = canvas.getContext("2d");
+  ctx.drawImage(img, 0, 0);
+  ctx.lineWidth = Math.max(2, canvas.width / 450);
+  const fontSize = Math.max(14, canvas.width / 70);
+  ctx.font = `bold ${fontSize}px Arial`;
+  const categoryNames = new Map((data.categories ?? []).map(c => [c.id, c.name]));
+  function paint(boxes, color, prefix = "", dash = []) {
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    ctx.setLineDash(dash);
+    for (const a of boxes) {
+      ctx.strokeRect(...a.bbox);
+      const text = prefix + (categoryNames.get(a.category_id) ?? names[a.category_id - 1] ?? "N/A");
+      const x = a.bbox[0], y = Math.max(fontSize + 4, a.bbox[1] - 5);
+      if (typeof ctx.measureText === "function" && typeof ctx.fillRect === "function") {
+        ctx.fillStyle = color;
+        ctx.fillRect(x, y - fontSize - 3, ctx.measureText(text).width + 8, fontSize + 7);
+      }
+      ctx.fillStyle = "#ffffff";
+      ctx.fillText(text, x + 4, y);
+    }
+    ctx.setLineDash([]);
+  }
+  const gtBoxes = data.annotations?.reference ?? [],
+    predBoxes = data.annotations?.[workflow] ?? [];
+  if ($("error-mode").checked) {
+    const boxes = classifyBoxes(gtBoxes, predBoxes);
+    if ($("filter-tp").checked) paint(boxes.tp, "#16a34a", "TP ");
+    if ($("filter-fp").checked) paint(boxes.fp, "#dc2626", "FP ", [10, 4, 2, 4]);
+    if ($("filter-fn").checked) paint(boxes.fn, "#d97706", "FN ", [6, 4]);
+  } else {
+    if ($("gt").checked) paint(gtBoxes, "#29dc83");
+    paint(predBoxes, "#44aaff");
+  }
+}
+
+let frame = null;
+let comparisonChosen = false;
+
 async function draw() {
   const request = ++imageRequest;
   $("gt").disabled = $("error-mode").checked;
+  for (const kind of ["tp", "fp", "fn"]) $("filter-" + kind).disabled = !$("error-mode").checked;
+  const comparing = $("compare-mode").checked;
+  $("compare-pane").hidden = !comparing;
+  $("canvas-grid").className = comparing ? "canvas-grid comparing" : "canvas-grid";
+  $("compare-workflow").disabled = !comparing;
+  if (!comparisonChosen) $("compare-workflow").value = $("workflow").value === "ai_assisted" ? "manual" : "ai_assisted";
+  const comparison = $("compare-workflow").value;
+  $("primary-canvas-title").textContent = workflowLabel($("workflow").value);
+  $("compare-canvas-title").textContent = workflowLabel(comparison);
   updateImageNavigation();
   const run = $("run").value,
     id = $("image").value,
     workflow = $("workflow").value;
   renderImageMetrics(id, workflow);
+  if (comparing) renderImageMetrics(id, comparison, "image-metrics-compare");
   if (!current || !id) return;
   try {
-    const img = new Image();
-    img.src = `/runs/${run}/images/${id}/file`;
-    const [data] = await Promise.all([json(`/runs/${run}/images/${id}`), img.decode()]);
+    const fresh = !frame || frame.id !== id || frame.run !== run;
+    if (fresh) {
+      const img = new Image();
+      img.src = `/runs/${run}/images/${id}/file`;
+      frame = {run, id, img, loaded: Promise.all([json(`/runs/${run}/images/${id}`), img.decode()])};
+    }
+    const {img, loaded} = frame;
+    const [data] = await loaded;
     if (request !== imageRequest) return;
-    const canvas = $("canvas");
-    canvas.width = data.image.width;
-    canvas.height = data.image.height;
-    const ctx = canvas.getContext("2d");
-    ctx.drawImage(img, 0, 0);
-    ctx.lineWidth = Math.max(2, canvas.width / 450);
-    const fontSize = Math.max(14, canvas.width / 70);
-    ctx.font = `bold ${fontSize}px Arial`;
-    const categoryNames = new Map((data.categories ?? []).map(c => [c.id, c.name]));
-    function paint(boxes, color, prefix = "", dash = []) {
-      ctx.strokeStyle = color;
-      ctx.fillStyle = color;
-      ctx.setLineDash(dash);
-      for (const a of boxes) {
-        ctx.strokeRect(...a.bbox);
-        const text = prefix + (categoryNames.get(a.category_id) ?? names[a.category_id - 1] ?? "N/A");
-        const x = a.bbox[0], y = Math.max(fontSize + 4, a.bbox[1] - 5);
-        if (typeof ctx.measureText === "function" && typeof ctx.fillRect === "function") {
-          ctx.fillStyle = color;
-          ctx.fillRect(x, y - fontSize - 3, ctx.measureText(text).width + 8, fontSize + 7);
-        }
-        ctx.fillStyle = "#ffffff";
-        ctx.fillText(text, x + 4, y);
-      }
-      ctx.setLineDash([]);
-    }
-    const gtBoxes = data.annotations?.reference ?? [],
-      predBoxes = data.annotations?.[workflow] ?? [];
-    if ($("error-mode").checked) {
-      const boxes = classifyBoxes(gtBoxes, predBoxes);
-      paint(boxes.tp, "#16a34a", "TP ");
-      paint(boxes.fp, "#dc2626", "FP ", [10, 4, 2, 4]);
-      paint(boxes.fn, "#d97706", "FN ", [6, 4]);
-    } else {
-      if ($("gt").checked) paint(gtBoxes, "#29dc83");
-      paint(predBoxes, "#44aaff");
-    }
+    paintWorkflow($("canvas"), workflow, data, img);
+    if (comparing) paintWorkflow($("canvas-compare"), comparison, data, img);
     $("image-status").textContent =
       `${data.image.width} × ${data.image.height} px`;
     const next = orderedImages[orderedImages.findIndex(im => String(im.id) === String(id)) + 1];
-    if (next && typeof Image === "function") new Image().src = `/runs/${run}/images/${next.id}/file`;
+    if (fresh && next && typeof Image === "function") new Image().src = `/runs/${run}/images/${next.id}/file`;
   } catch (e) {
     if (request !== imageRequest) return;
-    const canvas = $("canvas");
-    canvas.width = 640;
-    canvas.height = 120;
-    canvas.getContext("2d").clearRect(0, 0, 640, 120);
+    frame = null;
+    for (const canvas of comparing ? [$("canvas"), $("canvas-compare")] : [$("canvas")]) {
+      canvas.width = 640;
+      canvas.height = 120;
+      canvas.getContext("2d").clearRect(0, 0, 640, 120);
+    }
     $("image-status").textContent =
       "Ảnh chưa có trên máy chủ. Cấu hình ANNOTABENCH_IMAGES để xem lớp phủ.";
   }
@@ -492,17 +599,40 @@ function updateImageOptions() {
     return mode === "f1_asc" ? x - y : y - x;
   });
   $("image").replaceChildren();
+  $("image-list").replaceChildren();
   for (const im of orderedImages) {
     const option = document.createElement("option"), {q, f1} = scores.get(im.id);
     option.value = String(im.id);
     option.textContent = im.file_name + (q ? ` · F1 ${number(f1)} · FN ${number(q.fn, 0)} · FP ${number(q.fp, 0)}` : "");
     $("image").append(option);
+    const item = document.createElement("button");
+    item.type = "button";
+    item.value = option.value;
+    const filename = document.createElement("strong");
+    filename.textContent = im.file_name;
+    item.append(filename);
+    for (const [label, value] of [["F1", number(f1)], ["FN", number(q?.fn, 0)], ["FP", number(q?.fp, 0)]]) {
+      const pill = document.createElement("span");
+      pill.className = "metric-pill";
+      pill.textContent = label + " " + value;
+      item.append(pill);
+    }
+    item.onclick = () => {
+      $("image").value = item.value;
+      return draw();
+    };
+    $("image-list").append(item);
   }
   $("image").value = orderedImages.some(im => String(im.id) === selected) ? selected : String(orderedImages[0]?.id ?? "");
   updateImageNavigation();
 }
 function updateImageNavigation() {
   const index = orderedImages.findIndex(im => String(im.id) === $("image").value);
+  for (const item of $("image-list").children) {
+    const active = item.value === $("image").value;
+    item.className = active ? "image-item active" : "image-item";
+    item.setAttribute?.("aria-current", String(active));
+  }
   $("image-counter").textContent = `${index + 1} / ${orderedImages.length}`;
   $("prev-image").disabled = index <= 0;
   $("next-image").disabled = index < 0 || index >= orderedImages.length - 1;
@@ -518,7 +648,15 @@ document.onkeydown = event => {
   if (["ArrowLeft", "ArrowRight"].includes(event.key)) { event.preventDefault(); moveImage(event.key === "ArrowLeft" ? -1 : 1); }
 };
 for (const id of ["workflow", "image-sort"]) $(id).onchange = () => { updateImageOptions(); return draw(); };
-for (const id of ["image", "gt", "error-mode"])
+$("image").onchange = () => {
+  frame = null;
+  return draw();
+};
+$("compare-workflow").onchange = () => {
+  comparisonChosen = true;
+  return draw();
+};
+for (const id of ["gt", "error-mode", "filter-tp", "filter-fp", "filter-fn", "compare-mode"])
   $(id).onchange = draw;
 json("/runs")
   .then((runs) => {

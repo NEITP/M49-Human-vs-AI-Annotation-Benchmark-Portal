@@ -211,6 +211,20 @@ function render(data) {
             : "Task đang được chuẩn bị.",
         ),
       );
+    if (group.tasks.length > 0) {
+      const done = group.tasks.filter(task => task.timing_recorded === true).length;
+      const total = group.tasks.length;
+      const pct = Math.round(done / total * 100);
+      const progress = element("div");
+      progress.className = "progress-wrap";
+      const track = element("div");
+      track.className = "bar";
+      const fill = element("span");
+      fill.style.width = pct + "%";
+      track.append(fill);
+      progress.append(element("p", `Tiến độ timing: ${done} / ${total} block (${pct}%)`), track);
+      section.append(progress);
+    }
     for (const task of group.tasks) {
       const row = element("article");
       row.style.marginBottom = "12px";

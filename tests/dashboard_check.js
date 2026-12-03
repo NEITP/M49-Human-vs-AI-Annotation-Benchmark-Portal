@@ -13,10 +13,12 @@ class Element {
   get textContent() { return this._text + this.children.map(child => child.textContent).join(''); }
   set innerHTML(value) { throw Error('Unsafe HTML sink'); }
   insertAdjacentHTML() { throw Error('Unsafe HTML sink'); }
+  setAttribute(key, value) { (this.attributes ??= {})[key] = String(value); }
   append(...children) { this.children.push(...children); }
   replaceChildren(...children) { this._text = ''; this.children = children; }
 }
 const nodes = Object.fromEntries([...html.matchAll(/id="([^"]+)"/g)].map(match => [match[1], new Element('fixture')]));
+for (const kind of ['tp', 'fp', 'fn']) nodes['filter-' + kind].checked = true;
 nodes.class.value = 'overall';
 nodes['image-sort'].value = 'default';
 // Cô lập mã dashboard với dữ liệu và API giả.
@@ -271,6 +273,92 @@ if (scenario === 'full') {
   const count=strokes.length;
   pending['/runs/r/images/1']({image:{width:1,height:1},annotations:{}}); await old;
   assert.equal(strokes.length,count); assert.equal(nodes.canvas.width,1280);
+} else if (scenario === 'charts') {
+  for (const m of Object.values(fixture.metrics))
+    for (const name of ['truck', 'bus', 'pedestrian']) m.per_class[name] = {...quality};
+  fixture.metrics.ai_assisted.overall.f1 = 0.824;
+  for (const [interval, message] of [
+    [[-.1, .1], 'chứa 0'], [[.01, .1], 'hoàn toàn trên 0'], [[-.2, -.1], 'hoàn toàn dưới 0'],
+  ]) {
+    fixture.paired_bootstrap.percentile_95 = interval;
+    render(fixture);
+    const chart = nodes['class-chart'].children[0];
+    assert.equal(chart.tagName, 'svg');
+    const bars = chart.children.filter(node => node.tagName === 'rect');
+    assert.equal(bars.length, 12);
+    assert.match(bars.at(-1).textContent, /pedestrian · AI-assisted · F1 0.774/);
+    const ci = nodes['ci-chart'];
+    assert.ok(ci.textContent.includes(message));
+    const zero = ci.children[0].children.find(node => node.attributes['stroke-dasharray']);
+    const dot = ci.children[0].children.find(node => node.tagName === 'circle');
+    assert.ok(Number(dot.attributes.cx) > Number(zero.attributes.x1));
+    assert.match(ci.textContent, /ΔF1 đo được: 0.050/);
+  }
+  render({});
+  assert.equal(nodes['class-chart'].textContent, 'Chưa có dữ liệu theo lớp để vẽ biểu đồ.');
+  assert.equal(nodes['ci-chart'].textContent, 'Chưa có khoảng tin cậy bootstrap.');
+} else if (scenario === 'compare') {
+  const paints = {}, frames = [];
+  for (const id of ['canvas', 'canvas-compare']) {
+    paints[id] = [];
+    nodes[id].getContext = () => ({
+      drawImage(img) { paints[id] = []; frames.push(img); },
+      strokeRect() {}, setLineDash() {}, fillText(text) { paints[id].push(text); },
+    });
+  }
+  let fetches = 0, decodes = 0;
+  const box = category_id => ({category_id, bbox: [0, 0, 10, 10]});
+  context.fetch = async () => {
+    fetches++;
+    return {ok: true, json: async () => ({image:{width: 60, height: 40},
+      annotations:{reference:[box(1),box(3)], manual:[box(1),box(2)], ai_assisted:[box(3),box(4)]}})};
+  };
+  context.Image = class {async decode() { decodes++; }};
+  nodes.workflow.value = 'manual';
+  nodes.run.value = 'r';
+  fixture.metrics.manual.per_image = [{image_id:1,tp:2,fp:1,fn:0},{image_id:2,tp:0,fp:3,fn:2}];
+  fixture.metrics.ai_assisted.per_image = [{image_id:2,tp:1,fp:0,fn:0}];
+  render(fixture);
+  vm.runInContext("runImages=[{id:1,file_name:'a'},{id:2,file_name:'b'}]; updateImageOptions()", context);
+  const list = nodes['image-list'];
+  assert.equal(list.children[0].className, 'image-item active');
+  nodes['image-sort'].value = 'fn_desc';
+  await nodes['image-sort'].onchange();
+  assert.deepEqual(list.children.map(item => item.value), ['2', '1']);
+  assert.match(list.children[0].textContent, /bF1 0.000FN 2FP 3/);
+  await list.children[0].onclick();
+  assert.equal(nodes.image.value, '2');
+  assert.equal(list.children[0].className, 'image-item active');
+  assert.equal(nodes['compare-pane'].hidden, true);
+  for (const kind of ['tp','fp','fn']) assert.equal(nodes['filter-' + kind].disabled, true);
+  const before = [fetches, decodes];
+  nodes['compare-mode'].checked = true;
+  await nodes['compare-mode'].onchange();
+  nodes['error-mode'].checked = true;
+  await nodes['error-mode'].onchange();
+  assert.equal(nodes['compare-pane'].hidden, false);
+  assert.equal(nodes['canvas-grid'].className, 'canvas-grid comparing');
+  assert.equal(frames.at(-1), frames.at(-2));
+  assert.match(nodes['image-metrics-compare'].textContent, /TP 1 · FP 0/);
+  assert.deepEqual(paints.canvas, ['TP car','FP truck','FN bus']);
+  assert.deepEqual(paints['canvas-compare'], ['TP bus','FP pedestrian','FN car']);
+  for (const kind of ['tp','fp','fn']) {
+    const control = nodes['filter-' + kind];
+    assert.equal(control.disabled, false);
+    control.checked = false;
+    await control.onchange();
+    for (const pane of Object.values(paints)) {
+      assert.equal(pane.length, 2);
+      assert.ok(pane.every(text => !text.startsWith(kind.toUpperCase())));
+    }
+    control.checked = true;
+  }
+  nodes.workflow.value = 'ai_assisted'; await nodes.workflow.onchange();
+  assert.equal(nodes['compare-workflow'].value, 'manual');
+  nodes['compare-workflow'].value = 'ai_prelabel'; await nodes['compare-workflow'].onchange();
+  nodes.workflow.value = 'manual'; await nodes.workflow.onchange();
+  assert.equal(nodes['compare-canvas-title'].textContent, 'AI-prelabel');
+  assert.deepEqual([fetches, decodes], before);
 } else if (scenario === 'reference') {
   const referenceSource=fs.readFileSync('src/annotabench/static/reference.js','utf8');
   const refNodes=Object.fromEntries(['image','image-counter','prev-image','next-image','hash','canvas','status'].map(id=>[id,new Element('div')]));

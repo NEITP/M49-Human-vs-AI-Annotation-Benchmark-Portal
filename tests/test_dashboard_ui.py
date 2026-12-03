@@ -40,6 +40,12 @@ def test_dashboard_page_for_a5(path, monkeypatch):
     page = Page()
     page.feed(response.text)
     assert set(OLD_IDS + NEW_IDS) <= set(page.ids)
+    assert set("class-chart ci-chart image-list compare-mode compare-workflow compare-pane "
+               "canvas-compare primary-canvas-title compare-canvas-title image-metrics-compare".split()) <= set(page.ids)
+    for box_type in ("tp", "fp", "fn"):
+        attrs = page.attributes[f"filter-{box_type}"]
+        assert attrs["type"] == "checkbox" and "checked" in attrs and "disabled" in attrs
+    assert "hidden" in page.attributes["compare-pane"]
     assert len(page.ids) == len(set(page.ids))
     assert page.scripts == ["/auth.js", "/app.js"]
     assert page.attributes["error-mode"]["type"] == "checkbox"
@@ -52,7 +58,7 @@ def test_dashboard_page_for_a5(path, monkeypatch):
 
 
 # Chạy từng kịch bản VM để kiểm tra render, xuất CSV và lớp phủ lỗi hộp.
-@pytest.mark.parametrize("scenario", ["full", "legacy", "xss", "csv", "boxes", "operating", "viewer", "kpis", "navigation", "parallel", "reference"])
+@pytest.mark.parametrize("scenario", ["full", "legacy", "xss", "csv", "boxes", "operating", "viewer", "kpis", "navigation", "parallel", "reference", "charts", "compare"])
 def test_dashboard_render(scenario):
     result = subprocess.run(
         ["node", "tests/dashboard_check.js", scenario], cwd=ROOT,
@@ -70,6 +76,8 @@ def test_dashboard_layout_contract():
     assert html.index('id="class"') < html.index('id="metrics"')
     assert 'position: sticky' in css and 'top: 0' in css
     assert 'width: auto' in css and 'max-width: 100%' in css
+    assert 'gap: 10px 14px' in css and '#image-counter {' in css
+    assert 'main > section:first-child:not(.intro)' in css and 'min-width: 240px' in css
     assert 'nét chấm-gạch' in html and 'nét đứt' in html
 
 

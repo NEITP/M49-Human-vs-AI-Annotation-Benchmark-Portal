@@ -320,6 +320,14 @@ setImmediate(async()=>{
    }
  }
 
+ const progress=()=>nodes().filter(n=>n.className==='progress-wrap');
+ assert.equal(progress().length,1);
+ assert.equal(progress()[0].children[0].textContent,'Tiến độ timing: 1 / 1 block (100%)');
+ data.final.tasks=[{...group.tasks[0]}, {...group.tasks[0],timing_recorded:false}, {...group.tasks[0],timing_recorded:'true'}];
+ await vm.runInContext('load()',context);
+ assert.equal(progress().length,2);
+ assert.equal(progress()[1].children[0].textContent,'Tiến độ timing: 1 / 3 block (33%)');
+ assert.equal(progress()[1].children[1].children[0].style.width,'33%');
  const before=root.children[0];doc.activeElement={closest:()=>({})};root.active=doc.activeElement;
  group.image_count=8;await vm.runInContext('load()',context);assert.equal(root.children[0],before);
  doc.activeElement=null;events.focusout();assert(nodes().some(n=>n.textContent==='Pilot · 8 ảnh'));
