@@ -134,7 +134,7 @@ def test_collect_full_zip_and_early_snapshot_then_idempotent_lock(collection):
         normalized = validate(read_json(output / f'{workflow}.json'), reference)
         assert normalized['images'] == reference['images']
         assert {(a['image_id'], a['category_id']) for a in normalized['annotations']} == {
-            (im['id'], category) for im in reference['images'] for category in range(1, 5)}
+            (im['id'], category) for im in reference['images'] for category in range(1, len(CLASSES) + 1)}
         # Distinct geometry makes swapped filename/class mappings observable.
         exported = client.exports[1 if workflow == 'manual' else 2]
         names = {im['id']: im['file_name'] for im in exported['images']}
@@ -145,7 +145,7 @@ def test_collect_full_zip_and_early_snapshot_then_idempotent_lock(collection):
             for a in exported['annotations']}
         ids = [a['id'] for a in normalized['annotations']]
         assert all(type(i) is int and i >= 1 for i in ids)
-        assert len(ids) == len(set(ids)) == 8
+        assert len(ids) == len(set(ids)) == len(reference['images']) * len(CLASSES)
     lock = read_json(output / 'collection.json')
     assert lock['reference_sha256'] == digest(reference)
     assert lock['manifest_sha256'] == manifest_hash(reference)

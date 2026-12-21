@@ -9,8 +9,8 @@ import zipfile
 from pathlib import Path
 
 
-DIRECTORIES = ("src", "tests", "configs", "docs", "tools", "notebooks", ".github")
-FILES = ("pyproject.toml", "Dockerfile", "compose.yaml", "LICENSE", "README.md", "AGENTS.md")
+DIRECTORIES = ("src", "tests", "configs", "docs", "tools", "notebooks", "nuclio-yolo-coco-bdd5", ".github")
+FILES = ("pyproject.toml", "Dockerfile", ".dockerignore", ".gitignore", "compose.yaml", "LICENSE", "README.md")
 EXCLUDED = {"__pycache__", ".pytest_cache", ".git", ".venv", "artifacts"}
 FORBIDDEN = {".cvat-session.json", ".team-credentials.json", "private-access.json", "private_reminders.md", ".env"}
 PATTERNS = (
@@ -43,9 +43,9 @@ def scan_forbidden_content(rel_path, content_bytes):
     text = text.replace("\\\\", "\\")
     # These two public, synthetic cookie fixtures exercise CVAT proxy isolation.
     # Pin the entire reviewed source: any edit revokes this narrow exception.
-    if (str(rel_path).replace("\\", "/") == "tests/test_access_hardening.py"
+    if (str(rel_path).replace("\\", "/").removeprefix("source-tool/m49-benchmark-portal/") == "tests/test_access_hardening.py"
             and hashlib.sha256(content_bytes.replace(b"\r\n", b"\n")).hexdigest() ==
-            "b38292538b38c7794825627a1cc7a17f7082c3b1d3131433351e746c1bd567a0"):
+            "dd632f10e16250b61483abe67975c3cff044e6cf4a3200d19583fd4ca693f355"):
         for fixture in ("cvat-only", "cvat-cookie"):
             text = text.replace("sessionid=" + fixture, "synthetic-cookie-fixture")
     for reason, pattern in PATTERNS:
@@ -91,17 +91,28 @@ def build_delivery_zip(workspace, output, include_runs=(), include_files=()):
             raise ValueError("Output overlaps an input")
         selected[destination] = path
 
+    # Keep CI and the sibling Nuclio module at the paths used by the suite.
+    portal_layout = root.name == "m49-benchmark-portal" and root.parent.name == "source-tool"
+    prefix = "source-tool/m49-benchmark-portal/" if portal_layout else ""
+    if portal_layout:
+        repo = root.parent.parent
+        for relative in (".github/workflows/ci.yml", "source-tool/README.md",
+                         "source-tool/nuclio-yolo-coco-bdd5/main.py",
+                         "source-tool/nuclio-yolo-coco-bdd5/function.yaml",
+                         "source-tool/nuclio-yolo-coco-bdd5/README.md"):
+            add(repo / relative, relative)
+
     for name in DIRECTORIES:
         folder = root / name
         _no_links(folder)
         if folder.is_dir():
             for path in _walk(folder):
-                add(path, path.relative_to(root).as_posix())
+                add(path, prefix + path.relative_to(root).as_posix())
     for name in FILES:
         path = root / name
         _no_links(path)
         if path.is_file():
-            add(path, name)
+            add(path, prefix + name)
     for entry in include_runs:
         run = Path(entry)
         if not run.is_absolute():

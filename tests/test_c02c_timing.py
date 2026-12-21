@@ -82,25 +82,75 @@ def test_invalid_partial_timing_still_fails_closed(evaluation, corruption, messa
         automation.main()
 
 
-# Sau đánh giá, yêu cầu timing không được làm đổi dữ liệu đã dùng.
+# Sau đánh giá, yêu cầu đồng bộ telemetry/timing không được làm đổi dữ liệu đã dùng.
 @pytest.mark.parametrize('existing', [False, True])
 def test_evaluated_split_rejects_timing_without_writes(tmp_path, monkeypatch, existing):
     monkeypatch.setattr(api, 'AUTOMATION', tmp_path)
     root = tmp_path / 'pilot'
-    task = dict(annotator='A1', workflow='manual', block='pilot_A1_manual')
+    task = dict(id=1, annotator='A1', workflow='manual', block='pilot_A1_manual')
     write_json(root / 'state.json', dict(tasks={'manual_A1': task}))
+    class CVATTelemetry:
+        url = 'http://localhost:8080'
+        def list(self, path): return [dict(id=3, start_frame=0, stop_frame=1, assignee={"id": 17}, state='completed')]
+        def request(self, method, path, data=None, raw=False):
+            if method == 'POST': return dict(rq_id='r1')
+            return b'task_id,job_id,user_id,timestamp,scope,payload\n1,3,17,2026-01-01T00:00:00Z,open:job,{}\n1,3,17,2026-01-01T00:00:05Z,close:job,{}\n'
+        def wait(self, rq): return dict(result_url='events.csv')
+    monkeypatch.setattr(automation, 'CVAT', lambda *args: CVATTelemetry())
     client = TestClient(api.app)
-    row = dict(task, session_id=str(uuid.uuid4()), active_seconds=1, wall_seconds=2)
     if existing:
-        assert client.post('/automation/timings', json=row).status_code == 200
+        assert client.post('/automation/telemetry/pilot/sync', json={}).status_code == 200
     before = {p.relative_to(root): p.read_bytes() for p in root.rglob('*') if p.is_file()}
     write_json(root / 'status.json', dict(status='evaluated'))
-    response = client.post('/automation/timings', json=dict(row, session_id=str(uuid.uuid4())))
+    response = client.post('/automation/telemetry/pilot/sync', json={})
     assert response.status_code == 409
     assert response.json()['detail'] == 'Timing is locked after split evaluation; existing timings preserved'
     assert {p.relative_to(root): p.read_bytes() for p in root.rglob('*') if p.is_file() and p.name != 'status.json'} == before
 
 
-# Chạy kịch bản Timer trong Node VM để kiểm tra khôi phục và khóa tab.
-def test_timer_hardening():
-    subprocess.run(['node', 'tests/timer_hardening_check.js'], check=True, capture_output=True, text=True, encoding='utf-8')
+# --step all tự động đồng bộ ClickHouse telemetry khi thiếu timings.csv và fail-closed khi lỗi.
+def test_automation_all_auto_syncs_cvat_telemetry(evaluation, tmp_path, monkeypatch):
+    import annotabench.pipeline as pipeline
+    root, plan = evaluation
+    (tmp_path / 'weights.pt').write_bytes(b'w')
+    write_json(tmp_path / 'configs/automation.json', dict(weights='weights.pt', inference=dict(conf=0.25, nms_iou=0.5, imgsz=640, device='cpu', seed=17)))
+    write_json(root / 'ai_prelabel.json.metadata.json', dict(inference_seconds=0.1))
+    state_tasks = {s['key']: dict(s, id=idx, url='unused') for idx, s in enumerate(plan, 1)}
+    write_json(root / 'state.json', dict(tasks=state_tasks))
+
+    class AutoCVAT:
+        url = 'http://localhost:8080'
+        fail_events = True
+        def list(self, path):
+            return [dict(id=10, start_frame=0, stop_frame=1, assignee={"id": 17}, state='completed')]
+        def request(self, method, path, data=None, raw=False):
+            if path == '/api/users/self':
+                return dict(username='fixture')
+            if path.startswith('/api/events/export'):
+                if self.fail_events:
+                    raise RuntimeError('ClickHouse unavailable')
+                tid = int(path.split('task_id=')[1])
+                self._tid = tid
+                return dict(rq_id='r1')
+            return (f'task_id,job_id,user_id,timestamp,scope,payload\n'
+                    f'{self._tid},10,17,2026-01-01T00:00:00Z,open:job,{{}}\n'
+                    f'{self._tid},10,17,2026-01-01T00:00:12Z,close:job,{{}}\n').encode()
+        def wait(self, rq):
+            return dict(result_url='events.csv')
+
+    cvat = AutoCVAT()
+    monkeypatch.setattr(automation, 'CVAT', lambda *args: cvat)
+    monkeypatch.setattr(automation, 'infer_once', lambda *args: read_json(root / 'ai_prelabel.json'))
+    monkeypatch.setattr(automation, 'synchronize', lambda *args: state_tasks and read_json(root / 'state.json'))
+    monkeypatch.setattr(pipeline, 'evaluate_run', lambda *args, **kwargs: tmp_path / 'artifacts/runs' / ('a' * 64))
+    monkeypatch.setattr(sys, 'argv', ['automation', '--step', 'all'])
+
+    automation.main()
+    assert read_json(root / 'status.json')['status'] == 'waiting_for_measured_timings'
+    assert not (root / 'timings.csv').exists()
+
+    cvat.fail_events = False
+    automation.main()
+    assert read_json(root / 'status.json')['status'] == 'evaluated'
+    assert (root / 'timings.csv').is_file()
+    assert read_json(root / 'telemetry.json')['timing_source'] == 'cvat_clickhouse'

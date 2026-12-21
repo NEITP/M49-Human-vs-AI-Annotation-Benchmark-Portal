@@ -60,7 +60,7 @@ def test_sweep(datasets):
     assert [r["box_count"] for r in report["thresholds"]] == [2, 1, 0]
     assert [r["zero_box_images"] for r in report["thresholds"]] == [0, 1, 2]
     assert [r["box_reduction_vs_full"] for r in report["thresholds"]] == [0, .5, 1]
-    assert report["reference_class_counts"] == dict(car=1, truck=0, bus=0, pedestrian=0)
+    assert report["reference_class_counts"] == dict(car=1, heavy_vehicle=0, pedestrian=0, two_wheeler=0, traffic_light=0)
     assert report["reference_zero_box_files"] == ["2.jpg"]
     assert report["reference_sha256"] == digest(ref)
     assert report["baseline_correction"]["initial_boxes"] == 2
@@ -297,6 +297,12 @@ def test_delivery_cli(tmp_path):
 def test_repo_delivery_clean(tmp_path):
     stats = delivery.build_delivery_zip(ROOT, tmp_path / "repo-check.zip")
     assert stats["file_count"] > 30
+    with zipfile.ZipFile(tmp_path / "repo-check.zip") as archive:
+        names = set(archive.namelist())
+        assert {".github/workflows/ci.yml", "nuclio-yolo-coco-bdd5/main.py",
+                "nuclio-yolo-coco-bdd5/function.yaml",
+                "pyproject.toml"} <= names
+        assert not any(name.endswith(".pt") for name in names)
 
 
 # Ngoại lệ fixture tổng hợp chỉ hợp lệ với đúng nội dung đã ghim hash.

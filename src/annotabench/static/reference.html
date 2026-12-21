@@ -1,28 +1,40 @@
 <!doctype html>
-<!-- Viewer tham chiếu chỉ đọc: hash phiên bản, bộ chọn ảnh và canvas hỗ trợ người phụ trách review trước audit. -->
-<html lang="vi">
+<!-- Ground truth A5: nhập COCO JSON và soi nhãn trước khi audit phiên bản. -->
+<html lang="vi"><head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>M49 · Reference A5</title>
-  <link rel="stylesheet" href="/style.css" />
-  <main>
-    <section class="intro">
+  <title>M49 · Ground truth A5</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" /><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin /><link href="https://fonts.googleapis.com/css2?family=Familjen+Grotesk:wght@500;600&family=IBM+Plex+Sans:wght@400;500&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="/style.css" />
+</head><body>
+  <header class="topbar"><div class="topbar-inner"><a class="brand" href="/workflow.html">AnnotaBench<span>M49 · HUMAN + AI</span></a><nav><a class="key" href="/workflow.html">Quy trình CVAT</a></nav></div></header><main>
+    <section class="cut-panel panel-pad intro">
       <p><a href="/workflow.html">Quay lại workflow</a></p>
-      <h1>Tham chiếu · A5</h1>
+      <h1>Ground truth · A5</h1>
       <p>
         Chỉ người phụ trách được truy cập. Kiểm tra nhãn trên ảnh trước khi xác
         nhận audit. Trang này không tự sửa nhãn hay ký audit.
       </p>
       <p id="hash"></p>
+      <form id="upload-reference" class="cut-panel panel-pad">
+        <h2>Thêm / cập nhật ground truth</h2>
+        <p id="split-label"></p>
+        <p>Chọn COCO JSON có images, categories và annotations, đúng 5 lớp của benchmark. Bản cập nhật phải giữ nguyên ảnh và metadata. Ảnh gốc cần có trong thư mục ảnh của Portal.</p>
+        <label>Tệp COCO JSON <input class="cut-input" id="reference-file" type="file" accept=".json,application/json" required /></label>
+        <label>Lý do / nguồn ground truth <textarea class="cut-input" id="revision-notes" required></textarea></label>
+        <button class="key" id="upload-button" type="submit" disabled>Lưu ground truth</button>
+        <p id="upload-status" role="status">Đang kiểm tra phiên bản…</p>
+        <p>Lưu tệp không xác nhận độ chính xác. Sau khi soi nhãn, quay lại Workflow để audit. Khóa tải lên sau đánh giá hoặc khi Pilot đã khóa Final.</p>
+      </form>
       <label>
         Ảnh
-        <select id="image"></select>
+        <select class="cut-input" id="image"></select>
       </label>
-      <div class="controls"><button id="prev-image" disabled>← Trước</button><span id="image-counter" role="status">0 / 0</span><button id="next-image" disabled>Sau →</button></div>
+      <div class="controls"><button class="key" id="prev-image" disabled>← Trước</button><span id="image-counter" role="status">0 / 0</span><button class="key" id="next-image" disabled>Sau →</button></div>
       <p id="status" role="status"></p>
       <canvas id="canvas"></canvas>
     </section>
   </main>
   <script src="/auth.js"></script>
   <script src="/reference.js"></script>
-</html>
+</body></html>

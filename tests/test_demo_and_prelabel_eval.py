@@ -62,7 +62,7 @@ def test_fixture_is_rich_deterministic_and_isolated(tmp_path, monkeypatch):
     assert sum(not any(a["image_id"] == im["id"] for a in ref["annotations"])
                for im in ref["images"]) == 1
     for name in ("reference", "manual", "ai_prelabel", "ai_assisted"):
-        assert {a["category_id"] for a in read_json(root / f"fixture/{name}.json")["annotations"]} == {1, 2, 3, 4}
+        assert {a["category_id"] for a in read_json(root / f"fixture/{name}.json")["annotations"]} == {1, 2, 3, 4, 5}
     prediction = read_json(root / "fixture/ai_prelabel.json")
     seed = read_json(root / "fixture/ai_prelabel_seed.json")
     assert seed == pipeline.filter_predictions(prediction, ref, 0.25)
@@ -102,7 +102,7 @@ def test_demo_loopback_readonly_and_real_runs_hidden(demo, monkeypatch):
         for suffix in ("metrics", "images", "images/1", "images/1/file"):
             assert client.get(f"/runs/{real_id}/{suffix}").status_code == 403
         for method in ("POST", "PUT", "PATCH", "DELETE"):
-            for path in ("/automation/timings", "/automation/audit/pilot", "/automation/final-lock", "/auth/logout", "/auth/login"):
+            for path in ("/automation/telemetry/pilot/sync", "/automation/audit/pilot", "/automation/final-lock", "/auth/logout", "/auth/login"):
                 response = client.request(method, path, json={})
                 assert response.status_code == 403
                 assert response.json()["detail"] == "Demo mode is read-only"
@@ -233,7 +233,7 @@ def test_standalone_evaluation_and_cli(dataset, tmp_path):
     assert not output.with_suffix(".tmp").exists()
     assert result["mode"] == "ai_prelabel_only" and result["human_work_claimed"] is False
     assert result["dataset"] == reference["info"]["dataset"]
-    assert result["unsupported_classes"] == (["bus"] if result["dataset"] == "KITTI" else [])
+    assert result["unsupported_classes"] == (["traffic_light"] if result["dataset"] == "KITTI" else [])
     assert result["metrics"]["coco_ap"] == coco_ap(reference, prediction, human=False, seed=17)
     assert result["metrics"]["map_tie_sensitivity"]["seeds"] == [17, 23]
     assert result["operating_point"] == dict(seed_conf=0.25, box_count=len(prediction["annotations"]), metrics=quality(reference, prediction))

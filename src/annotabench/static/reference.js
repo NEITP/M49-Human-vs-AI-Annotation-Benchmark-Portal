@@ -1,7 +1,7 @@
-// Viewer tham chiếu chỉ đọc; không sửa nhãn hay xác nhận audit.
+// Nhập phiên bản ground truth và soi nhãn; audit được xác nhận riêng tại Workflow.
 const $ = id => document.getElementById(id);
 const split = new URLSearchParams(location.search).get("split") === "final" ? "final" : "pilot";
-let reference, requestId = 0;
+let reference, requestId = 0, referenceHash = null;
 
 function navigation() {
   const images = reference?.images ?? [];
@@ -61,17 +61,53 @@ document.onkeydown = event => {
     event.preventDefault(); moveImage(event.key === "ArrowLeft" ? -1 : 1);
   }
 };
-fetch("/automation/reference/" + split)
-  .then(async r => { if (!r.ok) throw Error(r.status); return r.json(); })
-  .then(data => {
-    reference = data.reference;
-    $("hash").textContent = "Reference SHA256: " + data.reference_sha256;
-    for (const im of reference.images) {
-      const option = document.createElement("option");
-      option.value = String(im.id); option.textContent = im.file_name;
-      $("image").append(option);
-    }
-    $("image").value = String(reference.images[0]?.id ?? "");
-    return draw();
-  })
-  .catch(e => $("status").textContent = "Không truy cập được reference: " + e.message);
+async function loadReference() {
+  const response = await fetch("/automation/reference/" + split);
+  if (response.status === 404) {
+    referenceHash = null;
+    $("hash").textContent = "Chưa có ground truth cho " + split;
+    return;
+  }
+  if (!response.ok) throw Error("HTTP " + response.status);
+  const data = await response.json();
+  reference = data.reference;
+  referenceHash = data.reference_sha256;
+  $("image").replaceChildren();
+  $("hash").textContent = "Reference SHA256: " + data.reference_sha256;
+  for (const im of reference.images) {
+    const option = document.createElement("option");
+    option.value = String(im.id); option.textContent = im.file_name;
+    $("image").append(option);
+  }
+  $("image").value = String(reference.images[0]?.id ?? "");
+  await draw();
+}
+$("split-label").textContent = "Tập đang chọn: " + split.toUpperCase();
+loadReference().then(() => {
+  $("upload-button").disabled = false;
+  $("upload-status").textContent = "Sẵn sàng nhận COCO JSON.";
+}).catch(e => $("upload-status").textContent = "Không tải được phiên bản: " + e.message);
+$("upload-reference").onsubmit = async event => {
+  event.preventDefault();
+  $("upload-button").disabled = true;
+  try {
+    const file = $("reference-file").files[0];
+    if (!file) throw Error("Chọn một tệp JSON.");
+    if (file.size > 20 * 1024 * 1024) throw Error("Tệp tối đa 20 MiB.");
+    const candidate = JSON.parse(await file.text());
+    const response = await fetch("/automation/reference/" + split, {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({reference: candidate, reference_sha256: referenceHash, notes: $("revision-notes").value})
+    });
+    const result = await response.json();
+    if (!response.ok) throw Error(result.detail || "HTTP " + response.status);
+    referenceHash = result.reference_sha256;
+    $("upload-status").textContent = `Đã lưu ${result.images} ảnh, ${result.annotations} bbox. ${result.audit_current ? "Phiên bản đã có audit." : "Cần soi nhãn và audit tại Workflow."}`;
+    $("reference-file").value = "";
+    $("revision-notes").value = "";
+    try { await loadReference(); }
+    catch (_) { $("upload-status").textContent += " Chưa tải được phần xem nhãn; tải lại trang để xem."; }
+  } catch (error) {
+    $("upload-status").textContent = "Chưa lưu: " + error.message;
+  } finally { $("upload-button").disabled = false; }
+};

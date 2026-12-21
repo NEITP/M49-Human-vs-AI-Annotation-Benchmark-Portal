@@ -1,32 +1,18 @@
 <!doctype html>
-<!-- Dashboard quản lý: chọn run, bảng KPI và biểu đồ, viewer hộp theo ảnh cùng timer theo block. -->
+<!-- Dashboard quản lý: chọn run, bảng KPI và biểu đồ, phân rã timing và viewer soi nhãn theo ảnh. -->
 <html lang="vi">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>AnnotaBench · M49</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" /><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin /><link href="https://fonts.googleapis.com/css2?family=Familjen+Grotesk:wght@500;600&family=IBM+Plex+Sans:wght@400;500&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
     <link rel="stylesheet" href="/style.css" />
   </head>
   <body>
-    <header>
-      <a href="/">
-        AnnotaBench
-        <span>M49 · HUMAN + AI</span>
-      </a>
-      <nav>
-        <a href="#comparison">Benchmark</a>
-        <a href="#viewer">Xem nhãn</a>
-        <a href="/timer.html">Ghi thời gian</a>
-        <a href="/docs">API</a>
-      </nav>
-    </header>
+    <header class="topbar"><div class="topbar-inner"><a class="brand" href="/">AnnotaBench<span>M49 · HUMAN + AI</span></a><div class="topbar-controls"><nav aria-label="Điều hướng chính"><div class="key-tray" role="tablist" aria-label="Kết quả benchmark"><button class="key tab-key" id="tab-btn-dashboard" type="button" role="tab" aria-selected="true">Tổng quan</button><button class="key tab-key" id="tab-btn-inspector" type="button" role="tab" aria-selected="false">Soi nhãn</button><button class="key tab-key" id="tab-btn-cost" type="button" role="tab" aria-selected="false">Chi phí</button></div><a class="key" href="/workflow.html">Quy trình CVAT</a><a class="key" href="/docs">API</a><button class="key theme-toggle" id="theme-toggle" type="button">Dusk</button></nav></div></div></header>
     <main>
-      <section class="intro dashboard-intro">
-        <p class="eyebrow">HUMAN VS AI ANNOTATION</p>
-        <h1>
-          Chất lượng &amp; công sức gán nhãn
-        </h1>
-        <p>So sánh ba quy trình trên cùng ảnh và bộ nhãn tham chiếu.</p>
+      <section class="intro dashboard-intro cut-panel">
+        <div><p class="eyebrow">M49 · BENCHMARK</p><h1>Chất lượng &amp; công sức gán nhãn</h1><p class="muted">Ba quy trình · Cùng dữ liệu tham chiếu</p></div>
         <label>
           Benchmark run
           <select id="run">
@@ -37,10 +23,12 @@
       </section>
       <nav class="subnav" aria-label="Điều hướng kết quả">
         <a href="#comparison">Tổng quan</a><a href="#timeofday-section">Theo lớp &amp; thời gian</a><a href="#timing-section">Timing</a><a href="#viewer">Xem nhãn</a>
+        <a href="#stratum-section">Theo tầng &amp; sửa nhãn</a><a href="#roi-section">Giả lập chi phí</a>
       </nav>
-      <section id="comparison">
-        <div id="kpi-cards" aria-live="polite"></div>
-        <h2>Kết quả benchmark</h2>
+      <section id="comparison" class="cut-panel">
+        <div class="cut-panel stat-strip" id="kpi-cards" aria-live="polite"></div>
+        <div class="cut-panel stat-strip stat-strip--3" id="research-strip" aria-live="polite"></div>
+        <div class="cut-panel panel-pad"><h2>Kết quả benchmark</h2>
         <p id="operating-summary" role="status">
           Chọn run để xem điểm vận hành AI seed.
         </p>
@@ -49,9 +37,10 @@
           <select id="class">
             <option value="overall">Tất cả</option>
             <option>car</option>
-            <option>truck</option>
-            <option>bus</option>
+            <option>heavy_vehicle</option>
             <option>pedestrian</option>
+            <option>two_wheeler</option>
+            <option>traffic_light</option>
           </select>
         </label>
         <p class="muted">
@@ -60,7 +49,7 @@
           score hằng, xem độ nhạy thứ tự đồng điểm trong báo cáo JSON.
         </p>
         <div class="table">
-          <table>
+          <table class="ledger-table">
             <thead>
               <tr>
                 <th>Workflow</th>
@@ -81,23 +70,23 @@
         </div>
         <div id="bars"></div>
         <p id="speed-summary" role="status">Chọn run để xem tốc độ.</p>
-        <div class="cards summary-charts">
-          <article>
+        </div><div class="cards summary-charts grid-2">
+          <article class="cut-panel panel-pad">
             <h3>F1@.50 theo lớp</h3>
             <div id="class-chart">Chọn run để xem biểu đồ.</div>
           </article>
-          <article>
+          <article class="cut-panel panel-pad">
             <h3>Khoảng tin cậy 95% của ΔF1</h3>
             <p class="muted">AI-assisted − Manual</p>
             <div id="ci-chart">Chọn run để xem khoảng tin cậy.</div>
           </article>
-          <article>
+          <article class="cut-panel panel-pad">
             <h3>Thời gian người · phút hoạt động</h3>
             <div id="time-bars">
               Chưa có dữ liệu thời gian đo để vẽ biểu đồ.
             </div>
           </article>
-          <article>
+          <article class="cut-panel panel-pad">
             <h3>Phân bố chỉnh sửa</h3>
             <div id="correction-bars">
               Không có hộp AI ban đầu để vẽ phân bố chỉnh sửa.
@@ -109,18 +98,23 @@
           </article>
         </div>
         <div class="cards">
-          <article>
+          <article class="cut-panel panel-pad">
             <h3>Chỉnh sửa nhãn AI</h3>
             <div id="correction">Chọn run để xem dữ liệu.</div>
           </article>
-          <article>
+          <article class="cut-panel panel-pad">
             <h3>Độ bất định và diễn giải</h3>
             <div id="notes">Các giá trị trống hiển thị N/A.</div>
           </article>
         </div>
-        <h3 id="timeofday-section">Chất lượng theo thời gian trong ngày</h3>
+        <section id="stratum-section"><h2>Theo tầng &amp; sửa nhãn</h2><div class="grid-2">
+          <div class="cut-panel panel-pad" id="stratum-chart">Chưa có dữ liệu phân tầng stratum.</div>
+          <div class="table cut-panel"><table class="ledger-table"><thead><tr><th>Tầng (Stratum)</th><th>Workflow</th><th>Số ảnh</th><th>Precision</th><th>Recall</th><th>F1@.50</th><th>Matched IoU</th></tr></thead><tbody id="stratum-body"></tbody></table></div>
+          </div><div class="cut-panel panel-pad"><div class="stacked-list" id="action-stacked-bars">Chưa có dữ liệu 5 hành động chỉnh sửa.</div></div>
+        </section>
+        <div class="cut-panel panel-pad"><h3 id="timeofday-section">Chất lượng theo thời gian trong ngày</h3>
         <div class="table">
-          <table>
+          <table class="ledger-table">
             <thead>
               <tr>
                 <th>Timeofday</th>
@@ -135,9 +129,9 @@
             <tbody id="timeofday-body"></tbody>
           </table>
         </div>
-        <h3 id="timing-section">Thời gian theo annotator</h3>
+        </div><div class="cut-panel panel-pad"><h3 id="timing-section">Thời gian theo annotator</h3>
         <div class="table">
-          <table>
+          <table class="ledger-table">
             <thead>
               <tr>
                 <th>Annotator</th>
@@ -153,7 +147,7 @@
         </div>
         <h3>Thời gian theo block</h3>
         <div class="table">
-          <table>
+          <table class="ledger-table">
             <thead>
               <tr>
                 <th>Block</th>
@@ -167,21 +161,26 @@
             <tbody id="block-timing-body"></tbody>
           </table>
         </div>
-        <div class="download-actions">
-          <button id="download">Tải kết quả JSON</button>
-          <button id="download-csv">Tải bảng CSV</button>
+        </div><div class="download-actions">
+          <button class="key" id="download">Tải kết quả JSON</button>
+          <button class="key key--primary" id="download-csv">Tải bảng CSV</button>
         </div>
       </section>
-      <section id="viewer">
-        <h2>Kiểm tra nhãn theo ảnh</h2>
-        <div class="controls">
+              <section id="roi-section" class="cut-panel" hidden><div class="panel-head"><h2>Giả lập chi phí &amp; ROI theo quy mô</h2></div><div class="cost-grid"><aside class="cost-controls"><h3>Tham số Giả lập</h3><div class="field-group"><div class="field-head"><label for="sim-human-rate">Đơn giá người (VND/giờ)</label><span id="sim-human-rate-val"></span></div><input id="sim-human-rate" class="range-input" type="range" min="20000" max="500000" step="5000" value="100000"></div><div class="field-group"><div class="field-head"><label for="sim-machine-rate">Đơn giá máy (VND/giờ)</label><span id="sim-machine-rate-val"></span></div><input id="sim-machine-rate" class="range-input" type="range" min="1000" max="100000" step="1000" value="10000"></div><div class="field-group"><div class="field-head"><label for="sim-scale">Quy mô (ảnh)</label><span id="sim-scale-val"></span></div><input id="sim-scale" class="range-input" type="range" min="1000" max="100000" step="1000" value="50000"></div><p id="roi-status" role="status">Chọn run để giả lập chi phí theo quy mô.</p></aside><div class="cost-main"><div class="panel-pad"><div id="roi-chart"></div></div><div class="cost-summary-strip" id="roi-summary"></div></div></div></section>
+      <section id="viewer" class="cut-panel" hidden>
+        <div class="panel-head"><h2>Soi nhãn</h2><p class="muted">Đối chiếu workflow và nhãn tham chiếu trên cùng ảnh.</p></div>
+        <div class="inspector-grid">
+          <aside class="frame-sidebar"><div class="frame-sidebar-top"><h3>Danh sách ảnh</h3><label>Lọc tầng<select id="stratum-filter"><option value="all">All strata</option><option value="day_clear">day_clear</option><option value="night_clear">night_clear</option><option value="adverse_weather">adverse_weather</option><option value="dense_occluded">dense_occluded</option></select></label><label>Lọc người gán<select id="annotator-filter"><option value="all">Tất cả thành viên</option></select></label>
           <button id="prev-image" disabled>← Trước</button><span id="image-counter" role="status">0 / 0</span><button id="next-image" disabled>Sau →</button>
           <label>Sắp xếp ảnh<select id="image-sort"><option value="default">Thứ tự gốc</option><option value="f1_asc">F1 thấp nhất trước</option><option value="fn_desc">Nhiều FN nhất trước</option><option value="fp_desc">Nhiều FP nhất trước</option></select></label>
           <label>
             Ảnh
             <select id="image"></select>
           </label>
-          <label>
+
+</div><div id="image-list" class="frame-list" role="group" aria-label="Danh sách ảnh"></div></aside>
+          <div class="inspector-stage"><div class="layer-toolbar controls">          <label class="toggle-key"><input id="action-mode" type="checkbox" /> Hiện thao tác sửa HITL</label>
+          <label class="toggle-key">
             Workflow
             <select id="workflow">
               <option value="manual">Manual</option>
@@ -189,58 +188,45 @@
               <option value="ai_assisted">AI-assisted</option>
             </select>
           </label>
-          <label>
+          <label class="toggle-key">
             <input id="gt" type="checkbox" checked />
             Nhãn tham chiếu
           </label>
-          <label>
+          <label class="toggle-key">
             <input id="error-mode" type="checkbox" />
             Tô màu TP / FP / FN (IoU ≥ 0.50)
           </label>
-          <label><input id="compare-mode" type="checkbox" /> So sánh 2 workflow</label>
-          <label>Đối chiếu
+          <label class="toggle-key"><input id="compare-mode" type="checkbox" /> So sánh 2 workflow</label>
+          <label class="toggle-key">Đối chiếu
             <select id="compare-workflow" disabled>
               <option value="manual">Manual</option>
               <option value="ai_prelabel">AI-prelabel</option>
               <option value="ai_assisted" selected>AI-assisted</option>
             </select>
           </label>
-        </div>
-        <p class="muted">
-          Xanh lá là tham chiếu, xanh dương là workflow. Chỉ mở đối chiếu sau
-          khi khóa bài nộp.
-        </p>
-        <div id="error-legend" class="muted">
+        </div><div id="error-legend" class="muted">
           <label class="legend-tp"><input type="checkbox" id="filter-tp" checked disabled />TP · khớp đúng (nét liền)</label>
           <label class="legend-fp"><input type="checkbox" id="filter-fp" checked disabled />FP · hộp dư / sai lớp (nét chấm-gạch)</label>
           <label class="legend-fn"><input type="checkbox" id="filter-fn" checked disabled />FN · bỏ sót (nét đứt)</label>
           <p>
             Khi bật màu lỗi, lớp phủ hiển thị cả hộp bỏ sót dù tắt nhãn tham
-            chiếu. Ghép trực quan ưu tiên IoU cao nhất; thống kê bên dưới lấy từ
-            kết quả benchmark và có thể khác trong cảnh nhiều hộp chồng nhau.
+            chiếu. Lớp phủ và thống kê dùng chung cách ghép một đối một của bộ chấm điểm.
           </p>
         </div>
-        <p id="image-status" role="status"></p>
-        <div class="viewer-layout">
-          <div id="image-list" role="group" aria-label="Danh sách ảnh"></div>
-          <div class="canvas-grid" id="canvas-grid">
+        <div class="graphite-canvas"><div class="canvas-grid" id="canvas-grid">
             <div>
               <h3 id="primary-canvas-title">Manual</h3>
               <div class="canvas"><canvas id="canvas"></canvas></div>
-              <p id="image-metrics" class="muted" role="status"></p>
+
             </div>
             <div id="compare-pane" hidden>
               <h3 id="compare-canvas-title">AI-assisted</h3>
               <div class="canvas"><canvas id="canvas-compare"></canvas></div>
-              <p id="image-metrics-compare" class="muted" role="status"></p>
+
             </div>
           </div>
+</div><div class="telemetry-strip"><p id="image-status" role="status"></p><p id="image-metrics" role="status"></p><p id="image-metrics-compare" role="status"></p></div></div>
         </div>
-      </section>
-      <section>
-        <h2>Ghi thời gian</h2>
-        <p>Chỉ đo thời gian trên trang /timer.html để tránh ghi đè phiên.</p>
-        <a class="btn" href="/timer.html">Mở timer</a>
       </section>
     </main>
     <footer>

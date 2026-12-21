@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>M49 · Phân quyền</title><link rel="stylesheet" href="/style.css"></head><body>
+<header class="topbar"><div class="topbar-inner"><a class="brand" href="/workflow.html">AnnotaBench<span>M49 · PHÂN QUYỀN</span></a><nav><a href="/workflow.html">Quy trình CVAT</a></nav></div></header>
+<main><section class="cut-panel panel-pad">
+<h1>Phân quyền Portal · A5</h1>
+<p>A1–A4 chỉ xem block được giao và mở CVAT. A5 quản lý ground truth, audit, telemetry và kết quả benchmark.</p>
+<p>Mỗi vai trò A1–A4 gắn với một tài khoản CVAT; có thể cấp A5 cho nhiều người phụ trách.</p>
+<p>Nhập đúng username và ID của tài khoản đã có trên CVAT. A1–A4 cần quyền worker trên CVAT. Trang này cấp quyền Portal; quyền CVAT được quản lý trong CVAT.</p>
+<form id="members-form">
+<div class="table-scroll"><table><thead><tr><th>Username CVAT</th><th>ID CVAT</th><th>Vai trò</th><th>Thao tác</th></tr></thead><tbody id="members"></tbody></table></div>
+<div class="controls"><button class="key" type="button" id="add-member" disabled>Thêm thành viên</button><button class="key" type="submit" id="save-members" disabled>Lưu phân quyền</button><button class="key" type="button" id="reload-members">Tải lại</button></div>
+<p>Thay đổi có hiệu lực ở yêu cầu tiếp theo. Gỡ thành viên hoặc đổi vai trò sẽ vô hiệu phiên cũ. Bạn luôn giữ quyền A5 của mình.</p>
+</form><p id="members-status" role="status">Đang tải…</p>
+</section></main><script src="/auth.js"></script><script src="/members.js"></script></body></html>

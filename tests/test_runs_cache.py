@@ -68,3 +68,18 @@ def test_routes_still_no_store(run, suffix):
     response = TestClient(api.app).get(url)
     assert response.status_code == (404 if '999' in suffix else 200)
     assert response.headers['cache-control'] == 'no-store'
+
+
+def test_viewer_uses_optimal_matching_in_crowded_frame(run):
+    # Greedy would match x=3 with x=4 and strand the second prediction.
+    from annotabench.evaluation import quality
+    def dataset(xs):
+        return dict(images=[dict(id=1)], annotations=[
+            dict(id=i, image_id=1, category_id=1, bbox=[x, 0, 10, 10])
+            for i, x in enumerate(xs, 1)])
+    truth, predicted = dataset([3, 7]), dataset([4, 0])
+    for name, data in [("reference", truth), ("manual", predicted)]:
+        (run / f"{name}.json").write_text(json.dumps(data), encoding="utf-8")
+    pairs = api.detail(run.name, 1)["matches"]["manual"]
+    assert pairs == [[0, 1], [1, 0]]
+    assert len(pairs) == quality(truth, predicted)["overall"]["tp"]

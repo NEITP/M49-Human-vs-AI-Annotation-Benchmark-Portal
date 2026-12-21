@@ -1,21 +1,37 @@
-// Dashboard tổng hợp KPI của ba workflow, biểu đồ, lớp phủ nhãn và timer theo block.
+// Dashboard tổng hợp KPI của ba workflow, biểu đồ, phân rã timing và lớp phủ nhãn.
 const $ = (id) => document.getElementById(id);
 const labels = {
   manual: "Manual",
   ai_prelabel: "AI-prelabel",
   ai_assisted: "AI-assisted",
 };
-const names = ["car", "truck", "bus", "pedestrian"];
+const names = ["car", "heavy_vehicle", "pedestrian", "two_wheeler", "traffic_light"];
 let current = null;
 let imageRequest = 0;
 let runRequest = 0;
 let runImages = [], orderedImages = [];
+function setActiveTab(tab) {
+  const sections = {dashboard: "comparison", inspector: "viewer", cost: "roi-section"};
+  if (!sections[tab]) tab = "dashboard";
+  for (const [key, id] of Object.entries(sections)) {
+    const section = $(id);
+    if (section) {
+      section.hidden = key !== tab;
+      section.classList?.toggle?.("tab-stage", key === tab);
+    }
+    $("tab-btn-" + key)?.setAttribute?.("aria-selected", String(key === tab));
+  }
+}
 const valid = (value) => typeof value === "number" && Number.isFinite(value);
 const currency = (r) => r?.currency || current?.resources?.currency || current?.provenance?.config?.currency;
 const number = (value, digits = 3) =>
   value === null || value === undefined || !Number.isFinite(Number(value))
     ? "N/A"
     : Number(value).toFixed(digits);
+const barVal = (fraction) => {
+  const p = fraction * 100;
+  return p >= 99.95 ? "100" : p <= 0.05 ? "0" : number(p, 1);
+};
 const minutes = (value) => (value == null ? null : value / 60);
 const workflowLabel = (key) => labels[key] ?? key ?? "N/A";
 // Xuất CSV có BOM UTF-8 và CRLF; escape dấu nháy để bảng tính đọc đúng tiếng Việt và giá trị nhiều dòng.
@@ -51,43 +67,18 @@ function buildSummaryCsv(runData, classFilter) {
   });
   return "\ufeff" + [header, ...rows].join("\r\n") + "\r\n";
 }
-// Lớp phủ TP/FP/FN ghép tham lam cùng lớp theo IoU giảm dần; chỉ phục vụ viewer, không thay evaluator.
-function classifyBoxes(gtBoxes, predBoxes, threshold = 0.5) {
-  const iou = (a, b) => {
-    const [ax, ay, aw, ah] = a.bbox;
-    const [bx, by, bw, bh] = b.bbox;
-    const intersection =
-      Math.max(0, Math.min(ax + aw, bx + bw) - Math.max(ax, bx)) *
-      Math.max(0, Math.min(ay + ah, by + bh) - Math.max(ay, by));
-    const union =
-      Math.max(0, aw) * Math.max(0, ah) +
-      Math.max(0, bw) * Math.max(0, bh) -
-      intersection;
-    return union > 0 ? intersection / union : 0;
-  };
-  const pairs = [];
-  gtBoxes.forEach((gt, g) =>
-    predBoxes.forEach((pred, p) => {
-      if (gt.category_id !== pred.category_id) return;
-      const overlap = iou(gt, pred);
-      if (overlap >= threshold) pairs.push({ g, p, overlap });
-    }),
-  );
-  pairs.sort((a, b) => b.overlap - a.overlap || a.g - b.g || a.p - b.p);
-  const matchedGt = new Set(),
-    matchedPred = new Set();
-  for (const { g, p } of pairs) {
-    if (matchedGt.has(g) || matchedPred.has(p)) continue;
-    matchedGt.add(g);
-    matchedPred.add(p);
-  }
+// Chỉ số cặp do chính evaluator ghép trên hai mảng annotation của ảnh.
+function classifyBoxes(gtBoxes, predBoxes, pairs) {
+  if (!Array.isArray(pairs)) throw Error("Missing evaluator matches");
+  const matchedGt = new Set(pairs.map(([g]) => g));
+  const matchedPred = new Set(pairs.map(([, p]) => p));
   return {
     tp: predBoxes.filter((_, p) => matchedPred.has(p)),
     fp: predBoxes.filter((_, p) => !matchedPred.has(p)),
     fn: gtBoxes.filter((_, g) => !matchedGt.has(g)),
   };
 }
-// Dựng thanh biểu đồ bằng node DOM, giới hạn chiều rộng hiển thị theo tỷ lệ hợp lệ.
+
 function addBar(body, labelText, fraction, valueText) {
   const row = document.createElement("div");
   row.className = "bar-row";
@@ -104,7 +95,7 @@ function addBar(body, labelText, fraction, valueText) {
   body.append(row);
 }
 // Tách chỉ số seed CVAT khỏi AP ngưỡng thấp; hiển thị thời gian và các loại chỉnh sửa với mẫu số riêng.
-const workflowColors = { manual: "#2563eb", ai_prelabel: "#d97706", ai_assisted: "#0d9488" };
+const workflowColors = { manual: "var(--color-series-1)", ai_prelabel: "var(--color-series-2)", ai_assisted: "var(--color-series-3)" };
 const svgEl = (tag, attrs, text) => {
   const node = typeof document.createElementNS === "function"
     ? document.createElementNS("http://www.w3.org/2000/svg", tag)
@@ -114,39 +105,39 @@ const svgEl = (tag, attrs, text) => {
   return node;
 };
 
-function renderClassChart() {
-  const chart = $("class-chart");
-  const svg = svgEl("svg", {viewBox: "0 0 420 198", role: "img", "aria-label": "F1@.50 theo lớp và workflow"});
-  for (const tick of [0, 0.25, 0.5, 0.75, 1]) {
-    const y = 135 - tick * 120;
-    svg.append(svgEl("line", {x1: 35, x2: 414, y1: y, y2: y, stroke: "#e2e8f0"}),
-      svgEl("text", {x: 30, y: y + 4, "text-anchor": "end"}, tick.toFixed(tick === 0.25 || tick === 0.75 ? 2 : 1)));
+// Keep SVG marks directly under the SVG so accessible descriptions remain inspectable.
+function chartLegend() {
+  const legend = document.createElement("div"); legend.className = "legend-row";
+  for (const workflow of Object.keys(labels)) {
+    const item=document.createElement("span"), dot=document.createElement("i");
+    dot.style.background=workflowColors[workflow]; const text=document.createElement("span"); text.textContent=labels[workflow];
+    item.append(dot,text); legend.append(item);
   }
-  let hasData = false;
-  names.forEach((name, group) => {
-    const center = 82 + group * 93;
-    svg.append(svgEl("text", {x: center, y: 154, "text-anchor": "middle"}, name));
-    Object.keys(labels).forEach((workflow, column) => {
-      const f1 = current.metrics?.[workflow]?.per_class?.[name]?.f1;
-      if (!valid(f1)) return;
-      hasData = true;
-      const height = f1 * 120;
-      const bar = svgEl("rect", {x: center - 29 + column * 21, y: 135 - height,
-        width: 17, height: Math.max(1, height), rx: 2, fill: workflowColors[workflow]});
-      bar.append(svgEl("title", {}, `${name} · ${labels[workflow]} · F1 ${number(f1)}`));
-      svg.append(bar);
+  return legend;
+}
+function qualityAxes(svg, bottom, height, right) {
+  for (const tick of [0,.25,.5,.75,1]) {
+    const y=bottom-tick*height;
+    svg.append(svgEl("line",{x1:44,x2:right,y1:y,y2:y,stroke:"var(--color-rule)",class:"gridline"}),svgEl("text",{x:37,y:y+4,"text-anchor":"end"},`${tick*100}%`));
+  }
+  svg.append(svgEl("line",{x1:44,x2:44,y1:bottom-height,y2:bottom,stroke:"var(--color-rule-2)",class:"axis"}),svgEl("line",{x1:44,x2:right,y1:bottom,y2:bottom,stroke:"var(--color-rule-2)",class:"axis"}));
+}
+function renderClassChart() {
+  const chart=$("class-chart"),svg=svgEl("svg",{viewBox:"0 0 660 260",role:"img","aria-label":"F1@.50 theo lớp và workflow"});
+  qualityAxes(svg,210,180,648); let hasData=false;
+  names.forEach((name,group)=>{
+    const center=108+group*118;
+    svg.append(svgEl("text",{x:center,y:235,"text-anchor":"middle"},name));
+    Object.keys(labels).forEach((workflow,column)=>{
+      const f1=current.metrics?.[workflow]?.per_class?.[name]?.f1;if(!valid(f1))return;hasData=true;
+      const x=center-38+column*28,y=210-f1*180;
+      const bar=svgEl("rect",{x,y,width:20,height:Math.max(1,f1*180),rx:2,fill:workflowColors[workflow],class:"svg-bar"});
+      bar.append(svgEl("title",{},`${name} · ${labels[workflow]} · F1 ${number(f1)}`));
+      svg.append(bar,svgEl("text",{x:x+10,y:y-6,"text-anchor":"middle",class:"svg-val"},barVal(f1)));
     });
   });
-  if (!hasData) {
-    chart.textContent = "Chưa có dữ liệu theo lớp để vẽ biểu đồ.";
-    return;
-  }
-  Object.keys(labels).forEach((workflow, i) => {
-    const x = 40 + i * 126;
-    svg.append(svgEl("circle", {cx: x, cy: 181, r: 4, fill: workflowColors[workflow]}),
-      svgEl("text", {x: x + 10, y: 185}, labels[workflow]));
-  });
-  chart.replaceChildren(svg);
+  if(!hasData){chart.textContent="Chưa có dữ liệu theo lớp để vẽ biểu đồ.";return;}
+  chart.replaceChildren(svg,chartLegend());
 }
 
 function measuredDelta() {
@@ -167,14 +158,14 @@ function renderCiChart() {
   const bound = Math.max(Math.abs(low), Math.abs(high), Math.abs(delta)) || 1;
   const x = value => 210 + 174 * value / bound;
   const svg = svgEl("svg", {viewBox: "0 0 420 112", role: "img", "aria-label": "Khoảng tin cậy của chênh lệch F1"});
-  svg.append(svgEl("line", {x1: 36, x2: 384, y1: 52, y2: 52, stroke: "#cbd5e1"}),
-    svgEl("line", {x1: x(0), x2: x(0), y1: 24, y2: 76, stroke: "#64748b", "stroke-dasharray": "3 3"}),
+  svg.append(svgEl("line", {x1: 36, x2: 384, y1: 52, y2: 52, stroke: "var(--color-rule-2)"}),
+    svgEl("line", {x1: x(0), x2: x(0), y1: 24, y2: 76, stroke: "var(--color-muted)", "stroke-dasharray": "3 3"}),
     svgEl("text", {x: x(0), y: 94, "text-anchor": "middle"}, "0"),
-    svgEl("line", {x1: x(low), x2: x(high), y1: 52, y2: 52, stroke: "#0d9488", "stroke-width": 5}));
+    svgEl("line", {x1: x(low), x2: x(high), y1: 52, y2: 52, stroke: "var(--color-accent)", "stroke-width": 5}));
   [low, high].forEach((end, i) => svg.append(
-    svgEl("line", {x1: x(end), x2: x(end), y1: 42, y2: 62, stroke: "#0d9488"}),
+    svgEl("line", {x1: x(end), x2: x(end), y1: 42, y2: 62, stroke: "var(--color-accent)"}),
     svgEl("text", {x: x(end), y: i ? 77 : 33, "text-anchor": "middle"}, number(end))));
-  if (valid(delta)) svg.append(svgEl("circle", {cx: x(delta), cy: 52, r: 6, fill: "#0f4c81"}));
+  if (valid(delta)) svg.append(svgEl("circle", {cx: x(delta), cy: 52, r: 6, fill: "var(--color-ink)"}));
   const caption = document.createElement("p");
   caption.className = "muted";
   const position = low > 0 ? "nằm hoàn toàn trên 0" : high < 0 ? "nằm hoàn toàn dưới 0" : "chứa 0";
@@ -244,9 +235,10 @@ function renderImageMetrics(id, workflow, target = "image-metrics") {
 // Gán textContent cho từng ô để dữ liệu được hiển thị an toàn như văn bản.
 function tableRow(body, values) {
   const row = document.createElement("tr");
-  for (const value of values) {
+  for (const [index, value] of values.entries()) {
     const cell = document.createElement("td");
     cell.textContent = value ?? "N/A";
+    if(index>0) cell.className="num-col";
     row.append(cell);
   }
   body.append(row);
@@ -274,10 +266,10 @@ function renderKpis() {
   ];
   $("kpi-cards").replaceChildren();
   for (const [title, value, detail, change] of cards) {
-    const card = document.createElement("article");
+    const card = document.createElement("article"); card.className="stat-cell";
     for (const [tag, text] of [["h3", title], ["strong", value], ["p", detail]]) {
       const node = document.createElement(tag); node.textContent = text;
-      if (tag === "p") node.className = change > 0 ? "kpi-pos" : change < 0 ? "kpi-neg" : "kpi-neutral";
+      node.className = tag === "h3" ? "stat-label" : tag === "strong" ? "stat-figure" + (change > 0 ? " stat-figure--accent" : "") : "stat-sub";
       card.append(node);
     }
     $("kpi-cards").append(card);
@@ -310,6 +302,8 @@ function renderTiming() {
       "Chưa đủ dữ liệu timing để tính speedup (N/A)";
   }
   const message = "Chưa có dữ liệu phân rã thời gian theo annotator/block.";
+  // Older imports copied active time into the wall column. Preserve the raw run.
+  const legacyImport = current.provenance?.config?.timing_source?.includes("imported from main m49_portal.db");
   const annotators = $("annotator-timing-body");
   const blocks = $("block-timing-body");
   annotators.replaceChildren();
@@ -324,7 +318,7 @@ function renderTiming() {
         annotator,
         workflowLabel(workflow),
         number(minutes(item?.active_seconds)),
-        number(minutes(item?.wall_seconds)),
+        legacyImport ? "N/A" : number(minutes(item?.wall_seconds)),
         number(item?.sessions, 0),
         item?.blocks?.join(", ") ?? "N/A",
       ]);
@@ -338,7 +332,7 @@ function renderTiming() {
       item?.annotator,
       workflowLabel(item?.workflow),
       number(minutes(item?.active_seconds)),
-      number(minutes(item?.wall_seconds)),
+      legacyImport ? "N/A" : number(minutes(item?.wall_seconds)),
       number(item?.sessions, 0),
     ]);
   }
@@ -388,6 +382,103 @@ function save(filename, text, type = "application/json") {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 // Cập nhật bảng KPI, F1, correction và biểu đồ theo run cùng bộ lọc lớp; dữ liệu thiếu giữ N/A.
+
+const strata = ["day_clear", "night_clear", "adverse_weather", "dense_occluded"];
+const actionDefs = [["accepted","Gi\u1eef nguy\u00ean","#16a34a"],["resized","K\u00e9o kh\u00edt","#2563eb"],["relabeled","\u0110\u1ed5i nh\u00e3n","#d97706"],["added","V\u1ebd th\u00eam","#7c3aed"],["deleted","X\u00f3a th\u1eeba","#dc2626"]];
+function renderResearch() {
+  const root=$("research-strip"); if(!root) return; root.replaceChildren();
+  const anch=current.anchoring_bias?.index;
+  const iaa=current.inter_annotator_agreement;
+  const overlap=iaa?.overlap_images ?? iaa?.images ?? 0;
+  const cards=[
+    ["Anchoring Bias Index",valid(anch)?`${anch>=0?"+":""}${Number(anch).toFixed(3)}`:"N/A","T\u1ec9 l\u1ec7 box l\u1ecfng Manual so v\u1edbi AI-assisted."],
+    ["IAA (Th\u1ecfa thu\u1eadn ng\u01b0\u1eddi g\u00e1n nh\u00e3n)",iaa?.status==="measured"&&Number.isFinite(iaa.mean_iou)?`${number(iaa.mean_iou)} \u00b7 ${overlap} \u1ea3nh ch\u1ed3ng l\u1eadp`:"Ch\u01b0a \u0111o (0 \u1ea3nh chung)","Ch\u1ec9 hi\u1ec3n th\u1ecb khi ph\u00e9p \u0111o \u0111\u01b0\u1ee3c ghi nh\u1eadn."],
+    ["N\u0103ng su\u1ea5t x\u1eed l\u00fd",["manual","ai_assisted"].map(w=>{const m=current.metrics?.[w]||{};const r=m.resources||{};const n=r.throughput_boxes_per_hour ?? (r.human_active_seconds>0 ? r.submitted_boxes/r.human_active_seconds*3600 : null);return `${labels[w]} ${valid(n)?number(n,1):"N/A"} h\u1ed9p/gi\u1edd`;}).join(" \u00b7 "),"T\u00ednh t\u1eeb timing v\u00e0 s\u1ed1 h\u1ed9p \u0111\u00e3 g\u1eedi."],
+  ];
+  for(const [title,value,note] of cards){const a=document.createElement("article"),h=document.createElement("h3"),strong=document.createElement("strong"),p=document.createElement("p");a.className="stat-cell";h.className="stat-label";strong.className="stat-figure";p.className="stat-sub";h.textContent=title;strong.textContent=value;p.textContent=note;a.append(h,strong,p);root.append(a);}
+}
+function renderStrata(){
+ const chart=$("stratum-chart"),body=$("stratum-body"),bars=$("action-stacked-bars"); if(!chart||!body||!bars)return;
+ body.replaceChildren(); const found=new Set(); for(const wf of Object.keys(labels)) for(const [key,q] of Object.entries(current.metrics?.[wf]?.by_stratum||{})) found.add(key);
+ if(!found.size){chart.textContent="Ch\u01b0a c\u00f3 d\u1eef li\u1ec7u ph\u00e2n t\u1ea7ng stratum.";} else {
+  const svg=svgEl("svg",{viewBox:"0 0 660 260",role:"img","aria-label":"F1 theo tầng"});
+  qualityAxes(svg,210,180,648);
+  const titles=["Daytime Clear","Nighttime Glare","Adverse Weather","Dense Occluded"];
+  strata.forEach((st,i)=>{
+    const center=120+i*150;svg.append(svgEl("text",{x:center,y:237,"text-anchor":"middle"},titles[i]));
+    Object.keys(labels).forEach((wf,w)=>{
+      const q=current.metrics?.[wf]?.by_stratum?.[st];if(!q)return;const f=q.f1??q.overall?.f1;if(!valid(f))return;
+      const x=center-41+w*30,y=210-f*180;
+      const bar=svgEl("rect",{x,y,width:22,height:Math.max(1,f*180),fill:workflowColors[wf],class:"svg-bar"});bar.append(svgEl("title",{},`${titles[i]} · ${labels[wf]} · F1 ${number(f)}`));
+      svg.append(bar,svgEl("text",{x:x+11,y:y-6,"text-anchor":"middle",class:"svg-val"},barVal(f)));
+      const row=tableRow(body,[st,labels[wf],number(q.images,0),number(q.precision??q.overall?.precision),number(q.recall??q.overall?.recall),number(f),number(q.matched_iou??q.overall?.matched_iou)]);
+      if(wf==="ai_assisted")row.className="row-accent";
+    });
+  });chart.replaceChildren(svg,chartLegend());
+ }
+ const totals=current.correction?.actions, by=current.correction?.by_stratum;
+ bars.replaceChildren(); if(!totals){bars.textContent="Ch\u01b0a c\u00f3 d\u1eef li\u1ec7u 5 h\u00e0nh \u0111\u1ed9ng ch\u1ec9nh s\u1eeda.";return;}
+ const entries=[["T\u1ed5ng h\u1ee3p",totals],...Object.entries(by||{})];
+ for(const [name,counts] of entries){const row=document.createElement("div"),label=document.createElement("strong"),track=document.createElement("div");label.textContent=name;row.className="stacked-row";track.className="stacked-track";const sum=actionDefs.reduce((n,[k])=>n+(Number(counts?.[k])||0),0);for(const [key,title,color] of actionDefs){const seg=document.createElement("span"),count=Number(counts?.[key])||0;seg.className="stacked-seg";seg.style.width=`${sum?count/sum*100:0}%`;seg.style.background=color;seg.setAttribute("aria-label",`${title}: ${count}`);seg.setAttribute("title",`${title}: ${count} (${sum?number(count/sum*100,1):0}%)`);track.append(seg);}row.append(label,track);bars.append(row);}
+ const legend=document.createElement("div");legend.className="action-legend legend-row";for(const [key,title,color] of actionDefs){const item=document.createElement("span"),dot=document.createElement("i"),caption=document.createElement("span");dot.style.background=color;caption.textContent=`${title} (${key})`;item.append(dot,caption);legend.append(item);}bars.append(legend);
+}
+function renderRoiSimulator(){
+ const status=$("roi-status"),summary=$("roi-summary"),chart=$("roi-chart");if(!status||!summary||!chart)return;if(!current){status.textContent="Ch\u1ecdn run \u0111\u1ec3 gi\u1ea3 l\u1eadp chi ph\u00ed theo quy m\u00f4.";chart.replaceChildren();summary.replaceChildren();return;}
+ for(const [id,val] of [["sim-human-rate","sim-human-rate-val"],["sim-machine-rate","sim-machine-rate-val"],["sim-scale","sim-scale-val"]])if($(id)&&$(val)){const el=$(id);$(val).textContent=Number(el.value).toLocaleString("vi-VN");const pct=(Number(el.value)-Number(el.min))/(Number(el.max)-Number(el.min))*100;const progress=`${Number.isFinite(pct)?Math.max(0,Math.min(100,pct)):0}%`;el.style?.setProperty?.("--range-pct",progress);if(el.style)el.style["--range-pct"]=progress;}
+ const mm=current.metrics?.manual||{},aa=current.metrics?.ai_assisted||{},pp=current.metrics?.ai_prelabel||{};
+ const manSec=mm.resources?.human_seconds_per_image,aihSec=aa.resources?.human_seconds_per_image,images=pp.resources?.image_count||aa.resources?.image_count||mm.resources?.image_count;
+ const inference=images>0&&pp.resources?.inference_seconds>0?pp.resources.inference_seconds/images:null;
+ if(!(manSec>0&&aihSec>0)){status.textContent="Ch\u01b0a \u0111\u1ee7 d\u1eef li\u1ec7u th\u1eddi gian \u0111o th\u1ef1c t\u1ebf \u0111\u1ec3 ph\u00f3ng chi\u1ebfu chi ph\u00ed.";chart.replaceChildren();summary.replaceChildren();return;}
+ status.textContent="Ph\u00f3ng chi\u1ebfu t\u1eeb th\u1eddi gian \u0111o th\u1ef1c t\u1ebf trong run.";
+ const hr=Number($("sim-human-rate").value),mr=Number($("sim-machine-rate").value),scale=Number($("sim-scale").value);
+ const secs = {manual: manSec, ai_prelabel: inference, ai_assisted: inference == null ? null : aihSec};
+ if (inference == null) status.textContent = "Thiếu thời gian suy luận. Chỉ có thể tính chi phí Manual.";
+ const cost = (w, n) => {
+   if (secs[w] == null) return null;
+   const labor = w === "manual" ? manSec : w === "ai_assisted" ? aihSec : 0;
+   return n * (labor * hr + (w === "manual" ? 0 : inference * mr)) / 3600;
+ };
+ const svg=svgEl("svg",{viewBox:"0 0 720 330",role:"img","aria-label":"Chi phí dự kiến theo quy mô"});
+ const scales=[1000,5000,15000,30000,50000,75000,100000];
+ const maxCost=Math.max(...Object.keys(labels).map(w=>cost(w,100000)||0))||1;
+ const x=n=>72+n/100000*620,y=v=>270-v/maxCost*235;
+ const compact=v=>v>=1e6?`${number(v/1e6,1)}tr`:v>=1000?`${number(v/1000,0)}k`:`${number(v,0)}`;
+ for(const t of [0,.25,.5,.75,1]){const py=y(maxCost*t);svg.append(svgEl("line",{x1:72,x2:692,y1:py,y2:py,stroke:"var(--color-rule)"}),svgEl("text",{x:62,y:py+4,"text-anchor":"end"},compact(maxCost*t)));}
+ svg.append(svgEl("line",{x1:72,x2:72,y1:35,y2:270,stroke:"var(--color-rule-2)",class:"axis"}),svgEl("line",{x1:72,x2:692,y1:270,y2:270,stroke:"var(--color-rule-2)",class:"axis"}),svgEl("text",{x:18,y:20},"VND"));
+ for(const n of scales)svg.append(svgEl("text",{x:x(n),y:292,"text-anchor":"middle"},`${n/1000}k`));
+ svg.append(svgEl("text",{x:692,y:318,"text-anchor":"end"},"Quy mô · ảnh"));
+ for(const [wf,color] of Object.entries(workflowColors)){
+   if(secs[wf]==null)continue;
+   // Costs are linear in measured seconds; cubic segments preserve that relationship.
+   const points=scales.map(n=>[x(n),y(cost(wf,n))]);let d=`M ${points[0].join(" ")}`;
+   for(let i=1;i<points.length;i++){const [a,b]=points[i-1],[c,e]=points[i];d+=` C ${a+(c-a)/3} ${b+(e-b)/3} ${a+2*(c-a)/3} ${b+2*(e-b)/3} ${c} ${e}`;}
+   const attrs={d,fill:"none",stroke:color,"stroke-width":wf==="ai_assisted"?3:2};if(wf==="ai_prelabel")attrs["stroke-dasharray"]="5 4";
+   svg.append(svgEl("path",attrs));
+   if(wf==="ai_assisted")for(const n of scales){const dot=svgEl("circle",{cx:x(n),cy:y(cost(wf,n)),r:4,fill:color});dot.append(svgEl("title",{},`${labels[wf]} · ${n.toLocaleString("vi-VN")} ảnh · ${Math.round(cost(wf,n)).toLocaleString("vi-VN")} VND`));svg.append(dot);}
+ }
+ chart.replaceChildren(svg,chartLegend());summary.replaceChildren();
+ for(const wf of Object.keys(labels)){
+  const card=document.createElement("article"),h=document.createElement("h3"),v=document.createElement("strong");
+  h.textContent=labels[wf];
+  const total=cost(wf,scale);
+  v.textContent=total==null?"N/A":`${Math.round(total).toLocaleString("vi-VN")} VND`;
+  if(wf==="ai_assisted" && total != null){
+   const savings=Math.max(0,cost("manual",scale)-cost("ai_assisted",scale));
+   const hours=Math.max(0,(manSec-aihSec)*scale/3600);
+   v.textContent+=` · Tiết kiệm ${Math.round(savings).toLocaleString("vi-VN")} VND · ${hours.toLocaleString("vi-VN",{maximumFractionDigits:2})} giờ công`;
+  }
+  card.append(h,v);summary.append(card);
+ }
+}
+function initTheme(){const saved=globalThis.localStorage?.getItem?.("m49-theme");document.documentElement?.setAttribute?.("data-theme",saved==="dusk"?"dusk":"cobalt");const b=$("theme-toggle");if(b){b.textContent=saved==="dusk"?"Cobalt":"Dusk";b.onclick=()=>{const dusk=document.documentElement?.getAttribute?.("data-theme")!=="dusk";document.documentElement?.setAttribute?.("data-theme",dusk?"dusk":"cobalt");globalThis.localStorage?.setItem?.("m49-theme",dusk?"dusk":"cobalt");b.textContent=dusk?"Cobalt":"Dusk";};}}
+initTheme();
+if(typeof document!=="undefined"&&typeof document.querySelectorAll==="function"){
+ document.querySelectorAll("#tab-btn-dashboard,#tab-btn-inspector,#tab-btn-cost").forEach(button=>button.addEventListener?.("click",()=>setActiveTab(button.id.replace("tab-btn-",""))));
+ document.querySelectorAll("nav.subnav a").forEach(link=>link.addEventListener?.("click",event=>{const id=link.getAttribute?.("href")?.slice(1);setActiveTab(id==="viewer"?"inspector":id==="roi-section"?"cost":"dashboard");if(typeof $(id)?.scrollIntoView==="function"){event.preventDefault?.();$(id).scrollIntoView({behavior:typeof matchMedia==="function"&&matchMedia("(prefers-reduced-motion: reduce)").matches?"auto":"smooth",block:"start"});}}));
+}
+setActiveTab(typeof location!=="undefined"&&location.hash==="#viewer"?"inspector":typeof location!=="undefined"&&location.hash==="#roi-section"?"cost":"dashboard");
+for(const id of ["sim-human-rate","sim-machine-rate","sim-scale"])if($(id))$(id).oninput=renderRoiSimulator;
+
 function render() {
   if (!current) return;
   renderKpis();
@@ -420,6 +511,10 @@ function render() {
       ...display,
     ]);
     metricRow.setAttribute?.("data-workflow", key);
+    if(key==="ai_assisted") metricRow.className="row-accent";
+    const swatch=document.createElement("i");swatch.className="swatch";swatch.style.background=workflowColors[key];
+    const caption=document.createElement("span");caption.textContent=workflowLabel(key);
+    metricRow.children[0].replaceChildren(swatch,caption);
     metricRows.push({key, values, row: metricRow});
     const row = document.createElement("div");
     row.className = "bar-row";
@@ -451,6 +546,7 @@ function render() {
   renderTiming();
   renderTimeofday();
   renderSummaryCharts();
+  renderResearch(); renderStrata(); renderRoiSimulator();
 }
 $("run").onchange = async () => {
   const request = ++runRequest;
@@ -462,6 +558,7 @@ $("run").onchange = async () => {
     const [metrics, images] = await Promise.all([json(`/runs/${id}/metrics`), json(`/runs/${id}/images`)]);
     if (request !== runRequest || id !== $("run").value) return;
     current = metrics;
+    for(const [id,key] of [["sim-human-rate","human_hourly_rate"],["sim-machine-rate","machine_hourly_rate"]]) { const v=current.provenance?.config?.[key]; if($(id)&&valid(v)&&v>0) $(id).value=String(v); }
     runImages = images;
     render();
     $("status").textContent =
@@ -501,16 +598,20 @@ function paintWorkflow(canvas, workflow, data, img) {
   const fontSize = Math.max(14, canvas.width / 70);
   ctx.font = `bold ${fontSize}px Arial`;
   const categoryNames = new Map((data.categories ?? []).map(c => [c.id, c.name]));
-  function paint(boxes, color, prefix = "", dash = []) {
+  function paint(boxes, color, prefix = "", dash = [], actionMode = false) {
     ctx.strokeStyle = color;
     ctx.fillStyle = color;
     ctx.setLineDash(dash);
     for (const a of boxes) {
+      const action = actionMode ? data.correction_actions?.[String(a.id)] : null;
+      const actionColor = {accepted:"#16a34a",resized:"#2563eb",relabeled:"#d97706",added:"#7c3aed"}[action];
+      const boxColor = actionColor || color;
+      ctx.strokeStyle = boxColor;
       ctx.strokeRect(...a.bbox);
-      const text = prefix + (categoryNames.get(a.category_id) ?? names[a.category_id - 1] ?? "N/A");
+      const text = (action ? `[${action}] ` : "") + prefix + (categoryNames.get(a.category_id) ?? names[a.category_id - 1] ?? "N/A");
       const x = a.bbox[0], y = Math.max(fontSize + 4, a.bbox[1] - 5);
       if (typeof ctx.measureText === "function" && typeof ctx.fillRect === "function") {
-        ctx.fillStyle = color;
+        ctx.fillStyle = boxColor;
         ctx.fillRect(x, y - fontSize - 3, ctx.measureText(text).width + 8, fontSize + 7);
       }
       ctx.fillStyle = "#ffffff";
@@ -521,13 +622,13 @@ function paintWorkflow(canvas, workflow, data, img) {
   const gtBoxes = data.annotations?.reference ?? [],
     predBoxes = data.annotations?.[workflow] ?? [];
   if ($("error-mode").checked) {
-    const boxes = classifyBoxes(gtBoxes, predBoxes);
+    const boxes = classifyBoxes(gtBoxes, predBoxes, data.matches?.[workflow]);
     if ($("filter-tp").checked) paint(boxes.tp, "#16a34a", "TP ");
     if ($("filter-fp").checked) paint(boxes.fp, "#dc2626", "FP ", [10, 4, 2, 4]);
     if ($("filter-fn").checked) paint(boxes.fn, "#d97706", "FN ", [6, 4]);
   } else {
     if ($("gt").checked) paint(gtBoxes, "#29dc83");
-    paint(predBoxes, "#44aaff");
+    paint(predBoxes, "#44aaff", "", [], workflow === "ai_assisted" && $("action-mode").checked && !$("error-mode").checked);
   }
 }
 
@@ -552,7 +653,17 @@ async function draw() {
     workflow = $("workflow").value;
   renderImageMetrics(id, workflow);
   if (comparing) renderImageMetrics(id, comparison, "image-metrics-compare");
-  if (!current || !id) return;
+  if (!current || !id) {
+    if (current && runImages.length) {
+      for (const canvas of comparing ? [$("canvas"), $("canvas-compare")] : [$("canvas")]) {
+        canvas.width = 640;
+        canvas.height = 120;
+        canvas.getContext?.("2d")?.clearRect?.(0, 0, 640, 120);
+      }
+      $("image-status").textContent = "Không có ảnh khớp bộ lọc.";
+    }
+    return;
+  }
   try {
     const fresh = !frame || frame.id !== id || frame.run !== run;
     if (fresh) {
@@ -565,8 +676,12 @@ async function draw() {
     if (request !== imageRequest) return;
     paintWorkflow($("canvas"), workflow, data, img);
     if (comparing) paintWorkflow($("canvas-compare"), comparison, data, img);
+    const ann = data.image?.attributes?.annotators;
+    const annSuffix = ann
+      ? [ann.manual && `Manual: ${ann.manual}`, ann.ai_assisted && `AI-assisted: ${ann.ai_assisted}`].filter(Boolean).join(" · ")
+      : "";
     $("image-status").textContent =
-      `${data.image.width} × ${data.image.height} px`;
+      `${data.image.width} × ${data.image.height} px` + (annSuffix ? ` · ${annSuffix}` : "");
     const next = orderedImages[orderedImages.findIndex(im => String(im.id) === String(id)) + 1];
     if (fresh && next && typeof Image === "function") new Image().src = `/runs/${run}/images/${next.id}/file`;
   } catch (e) {
@@ -575,7 +690,7 @@ async function draw() {
     for (const canvas of comparing ? [$("canvas"), $("canvas-compare")] : [$("canvas")]) {
       canvas.width = 640;
       canvas.height = 120;
-      canvas.getContext("2d").clearRect(0, 0, 640, 120);
+      canvas.getContext("2d").clearRect?.(0, 0, 640, 120);
     }
     $("image-status").textContent =
       "Ảnh chưa có trên máy chủ. Cấu hình ANNOTABENCH_IMAGES để xem lớp phủ.";
@@ -586,11 +701,60 @@ function imageQuality(id) {
   const denominator = q && [q.tp, q.fp, q.fn].every(valid) ? 2 * q.tp + q.fp + q.fn : 0;
   return {q, f1: denominator > 0 ? 2 * q.tp / denominator : null};
 }
+function imageAnnotator(im, workflow) {
+  if (workflow !== "manual" && workflow !== "ai_assisted") return null;
+  return im?.attributes?.annotators?.[workflow] ?? null;
+}
+function matchesAnnotator(im, selected, workflow) {
+  if (!selected || selected === "all") return true;
+  const map = im?.attributes?.annotators;
+  if (!map) return false;
+  if (workflow === "manual" || workflow === "ai_assisted") return map[workflow] === selected;
+  return Object.values(map).includes(selected);
+}
+function updateAnnotatorOptions() {
+  const select = $("annotator-filter");
+  if (!select) return;
+  const workflow = $("workflow")?.value || "manual";
+  const previous = select.value || "all";
+  const annotators = Array.from(
+    new Set(
+      runImages.flatMap((im) =>
+        Object.values(im?.attributes?.annotators || {}).filter(Boolean),
+      ),
+    ),
+  ).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  select.replaceChildren();
+  const allOption = document.createElement("option");
+  allOption.value = "all";
+  allOption.textContent = "Tất cả thành viên";
+  select.append(allOption);
+  for (const name of annotators) {
+    const count = runImages.filter((im) => matchesAnnotator(im, name, workflow)).length;
+    const option = document.createElement("option");
+    option.value = name;
+    option.textContent = `${name} · ${count} ảnh`;
+    select.append(option);
+  }
+  select.value = annotators.includes(previous) ? previous : "all";
+  select.disabled = annotators.length === 0;
+}
 function updateImageOptions() {
+  updateAnnotatorOptions();
   const selected = $("image").value;
+  const workflow = $("workflow")?.value || "manual";
+  const annotatorValue = $("annotator-filter")?.value || "all";
+  const filteredImages = runImages.filter(
+    (im) =>
+      ($("stratum-filter")?.value === "all" ||
+        !$("stratum-filter") ||
+        !$("stratum-filter").value ||
+        im.attributes?.stratum === $("stratum-filter").value) &&
+      matchesAnnotator(im, annotatorValue, workflow),
+  );
   const scores = new Map(runImages.map(im => [im.id, imageQuality(im.id)]));
   const mode = $("image-sort").value;
-  orderedImages = [...runImages];
+  orderedImages = [...filteredImages];
   if (mode !== "default") orderedImages.sort((a, b) => {
     const score = im => mode === "f1_asc" ? scores.get(im.id).f1 : scores.get(im.id).q?.[mode === "fn_desc" ? "fn" : "fp"];
     const x = score(a), y = score(b);
@@ -602,8 +766,12 @@ function updateImageOptions() {
   $("image-list").replaceChildren();
   for (const im of orderedImages) {
     const option = document.createElement("option"), {q, f1} = scores.get(im.id);
+    const who = imageAnnotator(im, workflow);
     option.value = String(im.id);
-    option.textContent = im.file_name + (q ? ` · F1 ${number(f1)} · FN ${number(q.fn, 0)} · FP ${number(q.fp, 0)}` : "");
+    option.textContent =
+      im.file_name +
+      (who ? ` · ${who}` : "") +
+      (q ? ` · F1 ${number(f1)} · FN ${number(q.fn, 0)} · FP ${number(q.fp, 0)}` : "");
     $("image").append(option);
     const item = document.createElement("button");
     item.type = "button";
@@ -611,6 +779,12 @@ function updateImageOptions() {
     const filename = document.createElement("strong");
     filename.textContent = im.file_name;
     item.append(filename);
+    if (who) {
+      const badge = document.createElement("span");
+      badge.className = "metric-pill";
+      badge.textContent = who;
+      item.append(badge);
+    }
     for (const [label, value] of [["F1", number(f1)], ["FN", number(q?.fn, 0)], ["FP", number(q?.fp, 0)]]) {
       const pill = document.createElement("span");
       pill.className = "metric-pill";
@@ -659,7 +833,7 @@ $("compare-workflow").onchange = () => {
 for (const id of ["gt", "error-mode", "filter-tp", "filter-fp", "filter-fn", "compare-mode"])
   $(id).onchange = draw;
 json("/runs")
-  .then((runs) => {
+  .then(async (runs) => {
     for (const r of runs) {
       const option = document.createElement("option");
       option.value = r.run_id;
@@ -669,6 +843,7 @@ json("/runs")
     $("status").textContent = runs.length
       ? "Chọn run để xem kết quả."
       : "Chưa có benchmark. Chạy lệnh evaluate hoặc fixture kiểm thử theo README.";
+    if (runs.length && $("run") && !$("run").value) { $("run").value = runs[0].run_id; await $("run").onchange(); }
   })
   .catch(
     (e) =>
@@ -677,3 +852,7 @@ json("/runs")
           ? window.m49ErrorMessage(e.message)
           : "Không tải được dữ liệu. Kiểm tra kết nối và thử lại."),
   );
+
+if($("stratum-filter")) $("stratum-filter").onchange=()=>{updateImageOptions();return draw();};
+if($("annotator-filter")) $("annotator-filter").onchange=()=>{updateImageOptions();return draw();};
+if($("action-mode")) $("action-mode").onchange=draw;

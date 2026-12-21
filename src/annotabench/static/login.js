@@ -2,6 +2,10 @@
 function m49ErrorMessage(value) {
   const detail = String(value || "");
   const messages = [
+    ["Invalid credentials or account not enrolled", "Kiểm tra tài khoản và mật khẩu CVAT. Tên đăng nhập phân biệt chữ hoa, chữ thường. Nếu vẫn lỗi, liên hệ A5."],
+    ["Account identity does not match enrollment", "Thông tin tài khoản CVAT chưa khớp. Liên hệ A5."],
+    ["Too many login attempts", "Đăng nhập quá nhiều lần. Vui lòng chờ một phút rồi thử lại."],
+    ["CVAT unavailable", "Portal chưa kết nối được với CVAT. Vui lòng thử lại sau."],
     [
       "Invalid credentials or CVAT unavailable",
       "Thông tin đăng nhập chưa đúng hoặc CVAT chưa sẵn sàng. Kiểm tra lại và thử lại.",
@@ -32,22 +36,6 @@ function m49ErrorMessage(value) {
       "Thời gian đã khóa sau đánh giá. Dữ liệu cũ được giữ; liên hệ A5.",
     ],
     [
-      "Session ID already",
-      "Mã phiên đã có số liệu khác. Bản gốc được giữ; liên hệ A5 để kiểm tra.",
-    ],
-    [
-      "Session must match",
-      "Phiên phải khớp block CVAT được giao. Mở timer từ trang Quy trình.",
-    ],
-    [
-      "Cannot submit timing",
-      "Chỉ được gửi thời gian cho vai trò của mình. Kiểm tra tài khoản đăng nhập.",
-    ],
-    [
-      "Valid session UUID",
-      "Phiên hoặc thời lượng chưa hợp lệ. Kiểm tra thời gian và liên hệ A5.",
-    ],
-    [
       "Reference changed",
       "Tham chiếu đã thay đổi. Tải lại trang và kiểm tra phiên bản trước khi xác nhận.",
     ],
@@ -60,7 +48,7 @@ function m49ErrorMessage(value) {
   const code = detail.match(/(?:HTTP\s*)?(401|403|404|409|422|429|5\d\d)/)?.[1];
   return (
     {
-      401: "Phiên đã hết hạn. Đăng nhập lại rồi thử gửi.",
+      401: "Kiểm tra tài khoản và mật khẩu CVAT. Tên đăng nhập phân biệt chữ hoa, chữ thường.",
       403: "Bạn chưa có quyền thực hiện. Kiểm tra tài khoản và liên hệ A5.",
       404: "Không tìm thấy dữ liệu. Tải lại trang Quy trình.",
       409: "Dữ liệu đã thay đổi hoặc bị khóa. Kiểm tra trạng thái và liên hệ A5.",
@@ -88,8 +76,8 @@ document.getElementById("login").onsubmit = async (event) => {
     });
     document.getElementById("password").value = "";
     if (!response.ok) {
-      const data = await response.json();
-      throw Error(data.detail || response.status);
+      const data = await response.json().catch(() => ({}));
+      throw Error(`HTTP ${response.status} ${data?.detail || ""}`);
     }
     location.href = "/workflow.html";
   } catch (e) {

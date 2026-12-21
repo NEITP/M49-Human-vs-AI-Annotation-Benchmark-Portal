@@ -12,6 +12,7 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 from annotabench.automation import atomic_json
+from annotabench.references import evaluated_status, split_writer, SplitBusy
 
 # Chuyển log vượt ngưỡng sang bản .1 trước lượt ghi tiếp theo, ngưỡng mặc định 2 MiB.
 def rotate_log(path, max_bytes=2 * 1024 * 1024):
@@ -47,9 +48,15 @@ def main():
         raise SystemExit("A watcher already owns this split")
     stop = folder / "STOP"
     # Tôn trọng STOP, Final chờ final-lock và dừng sau khi đánh giá thành công.
-    while not stop.exists():
+    while not stop.exists() and not evaluated_status(folder):
         if args.split == "final" and not (ROOT / "artifacts/automation/final-lock.json").is_file():
-            atomic_json(folder / "status.json", dict(split="final", status="waiting_for_pilot_lock"))
+            try:
+                with split_writer(folder):
+                    if not evaluated_status(folder) and not (folder.parent / "final-lock.json").exists():
+                        atomic_json(folder / "status.json", dict(split="final", status="waiting_for_pilot_lock"))
+            except SplitBusy:
+                time.sleep(5)
+                continue
             atomic_json(folder / "watcher.json", dict(pid=os.getpid(), last_check=datetime.now(timezone.utc).isoformat(), waiting="pilot_lock"))
             time.sleep(5)
             continue

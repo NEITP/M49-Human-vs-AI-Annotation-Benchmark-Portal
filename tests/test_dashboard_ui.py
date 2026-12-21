@@ -55,10 +55,13 @@ def test_dashboard_page_for_a5(path, monkeypatch):
     assert response.text.index('id="image-status"') < response.text.index('id="image-metrics"')
     assert "Giây người/ảnh" in response.text
     assert "Giây người/hộp" in response.text
+    assert response.text.count('id="sim-') == 6
+    assert 'id="stratum-filter"' in response.text and 'id="annotator-filter"' in response.text and 'id="action-mode"' in response.text
+    assert response.text.count('<option>') >= 5
 
 
 # Chạy từng kịch bản VM để kiểm tra render, xuất CSV và lớp phủ lỗi hộp.
-@pytest.mark.parametrize("scenario", ["full", "legacy", "xss", "csv", "boxes", "operating", "viewer", "kpis", "navigation", "parallel", "reference", "charts", "compare"])
+@pytest.mark.parametrize("scenario", ["full", "legacy", "xss", "csv", "boxes", "operating", "viewer", "kpis", "navigation", "parallel", "reference", "charts", "compare", "unified", "hallmark", "autoload", "annotator"])
 def test_dashboard_render(scenario):
     result = subprocess.run(
         ["node", "tests/dashboard_check.js", scenario], cwd=ROOT,
@@ -71,8 +74,9 @@ def test_dashboard_layout_contract():
     html = (ROOT / 'src/annotabench/static/index.html').read_text(encoding='utf8')
     css = (ROOT / 'src/annotabench/static/style.css').read_text(encoding='utf8')
     assert '<nav class="subnav"' in html
-    for target in ['comparison', 'timeofday-section', 'timing-section', 'viewer']:
-        assert f'href="#{target}"' in html
+    subnav = html.split('<nav class="subnav"', 1)[1].split('</nav>', 1)[0]
+    for target in ['comparison', 'timeofday-section', 'timing-section', 'viewer', 'stratum-section', 'roi-section']:
+        assert f'href="#{target}"' in subnav
     assert html.index('id="class"') < html.index('id="metrics"')
     assert 'position: sticky' in css and 'top: 0' in css
     assert 'width: auto' in css and 'max-width: 100%' in css
@@ -81,11 +85,15 @@ def test_dashboard_layout_contract():
     assert 'nét chấm-gạch' in html and 'nét đứt' in html
 
 
-def test_dashboard_uses_dedicated_timer():
+def test_portal_has_no_manual_timer_ui():
     script = (ROOT / "src/annotabench/static/app.js").read_text(encoding="utf-8")
     html = (ROOT / "src/annotabench/static/index.html").read_text(encoding="utf-8")
+    workflow_js = (ROOT / "src/annotabench/static/workflow.js").read_text(encoding="utf-8")
     assert "annotabench-timer" not in script
-    assert 'href="/timer.html"' in html
+    assert 'href="/timer.html"' not in html
+    assert "Ghi thời gian" not in html
+    assert "/timer.html" not in workflow_js
+    assert not (ROOT / "src/annotabench/static/timer.html").exists()
 
 
 def test_vietnamese_errors_and_shared_styles():
@@ -93,7 +101,10 @@ def test_vietnamese_errors_and_shared_styles():
 const fs=require('fs'),vm=require('vm'),assert=require('assert');
 const source=fs.readFileSync('src/annotabench/static/login.js','utf8').split('// Gửi form')[0];
 const context={};vm.createContext(context);vm.runInContext(source,context);
-for(const message of ['Invalid credentials or CVAT unavailable','Account is not enrolled for this portal','Too many sign-in attempts','Username and password required','Sign in required','A5 access required','CSRF validation failed','Timing is locked after split evaluation; existing timings preserved','Session ID already contains different timing; original preserved','Session must match a CVAT block from the workflow page','Cannot submit timing for another annotator','Valid session UUID','Reference changed','Finish the pilot benchmark','HTTP 401','HTTP 403','HTTP 404','HTTP 409','HTTP 422','HTTP 500','offline']){
+assert.match(context.m49ErrorMessage("HTTP 401 Invalid credentials or account not enrolled"), /chữ hoa/);
+assert.match(context.m49ErrorMessage("HTTP 429 Too many login attempts; wait one minute"), /một phút/);
+assert.match(context.m49ErrorMessage("HTTP 503 CVAT unavailable"), /CVAT/);
+for(const message of ['Invalid credentials or CVAT unavailable','Account is not enrolled for this portal','Too many sign-in attempts','Username and password required','Sign in required','A5 access required','CSRF validation failed','Timing is locked after split evaluation; existing timings preserved','Reference changed','Finish the pilot benchmark','HTTP 401','HTTP 403','HTTP 404','HTTP 409','HTTP 422','HTTP 500','offline']){
  const translated=context.m49ErrorMessage(message);assert(!translated.includes(message));assert(/[àáảãạăâđêôơư]/i.test(translated));
 }
 """
@@ -102,3 +113,32 @@ for(const message of ['Invalid credentials or CVAT unavailable','Account is not 
     css = (ROOT / 'src/annotabench/static/style.css').read_text(encoding='utf-8')
     assert 'main a {' in css and 'text-decoration: underline' in css
     assert '#session-expired {' in css and 'header nav button' in css
+
+
+def test_hallmark_layout_and_secondary_pages():
+    html = (ROOT / 'src/annotabench/static/index.html').read_text(encoding='utf8')
+    for marker in ['class="topbar"', 'id="tab-btn-dashboard"', 'id="tab-btn-inspector"', 'id="tab-btn-cost"', 'class="inspector-grid"', 'class="graphite-canvas"', 'class="cost-grid"', 'stat-strip', 'telemetry-strip']:
+        assert marker in html
+    class Structure(HTMLParser):
+        def __init__(self):
+            super().__init__(); self.stack = []; self.parents = {}; self.tray_buttons = []
+        def handle_starttag(self, tag, attrs):
+            attrs = dict(attrs)
+            if attrs.get('id') in ('comparison', 'viewer', 'roi-section'):
+                self.parents[attrs['id']] = self.stack[-1] if self.stack else None
+            if tag not in ('input', 'meta', 'link', 'br', 'hr', 'img'):
+                self.stack.append(tag)
+        def handle_endtag(self, tag):
+            if tag in ('input', 'meta', 'link', 'br', 'hr', 'img'):
+                return
+            assert self.stack and self.stack[-1] == tag, (tag, self.stack)
+            self.stack.pop()
+    structure=Structure(); structure.feed(html)
+    assert structure.parents == dict(comparison='main', viewer='main', **{'roi-section': 'main'})
+    assert not structure.stack
+    for name in ('workflow.html', 'login.html', 'reference.html'):
+        page = (ROOT / 'src/annotabench/static' / name).read_text(encoding='utf8')
+        secondary = Structure(); secondary.feed(page)
+        assert not secondary.stack
+        for marker in ['class="topbar"', 'class="topbar-inner"', 'cut-panel panel-pad', 'fonts.googleapis.com', 'Familjen+Grotesk', 'IBM+Plex+Sans', 'JetBrains+Mono']:
+            assert marker in page, (name, marker)

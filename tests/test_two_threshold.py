@@ -308,6 +308,8 @@ def test_main_final_infers_once_seeds_collects_and_evaluates(workspace, snapshot
             automation.collect(client, reference, plan, state, folder / 'submissions')
         with pytest.raises(ValueError, match='Seeded prelabel snapshot changed; create a new experiment'):
             automation.main()
+        assert read_json(folder / 'status.json') == status
+        assert read_json(folder / 'ai_prelabel_seed.json') == full  # no regeneration after evaluation
     else:
         assert result['ai_prelabel_operating'] is None
         assert 'prelabel_seed' not in result['provenance']

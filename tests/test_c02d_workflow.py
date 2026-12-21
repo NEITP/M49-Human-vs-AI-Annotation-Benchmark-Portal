@@ -232,7 +232,7 @@ def test_main_atomic_plan_and_worklist_preserve_old_outputs(tmp_path, monkeypatc
     def observed_write(path, value):
         path = Path(path)
         if path.name.startswith('plan.json'):
-            assert path.name == 'plan.json.tmp'
+            assert path.name.startswith('plan.json.') and path.suffix == '.tmp'
             assert read_json(root / 'plan.json') == ['preserved plan']
             if failure == 'plan':
                 raise OSError('interrupted plan')
@@ -260,25 +260,20 @@ def test_main_atomic_plan_and_worklist_preserve_old_outputs(tmp_path, monkeypatc
         assert not (root / 'worklist.csv.tmp').exists()
 
 
-@pytest.mark.parametrize('source', ['json', 'csv'])
-def test_task_timing_flags_and_image_counts(portal, monkeypatch, source):
+def test_task_timing_flags_and_image_counts(portal, monkeypatch):
+    import csv
     reference, assignment = sample()
     write_json(api.AUTOMATION.parent / 'data/pilot.reference.json', reference)
     write_json(api.AUTOMATION.parent / 'data/assignments.json', assignment)
     row = dict(annotator='A1', workflow='manual', block='pilot_A1_manual', active_seconds=3)
     folder = api.AUTOMATION / 'pilot'
-    if source == 'json':
-        write_json(folder / 'timing_sessions/valid.json', row)
-        write_json(folder / 'timing_sessions/zero.json', dict(row, annotator='A2', active_seconds=0))
-        (folder / 'timing_sessions/broken.json').write_text('{', encoding='utf-8')
-        write_json(folder / 'timing_sessions/not-object.json', [])
-    else:
-        import csv
-        with (folder / 'timings.csv').open('w', newline='', encoding='utf-8') as target:
-            writer = csv.DictWriter(target, fieldnames=list(row))
-            writer.writeheader()
-            writer.writerow(row)
-            writer.writerow(dict(row, annotator='A2', active_seconds='nan'))
+    folder.mkdir(parents=True, exist_ok=True)
+    with (folder / 'timings.csv').open('w', newline='', encoding='utf-8') as target:
+        writer = csv.DictWriter(target, fieldnames=list(row))
+        writer.writeheader()
+        writer.writerow(row)
+        writer.writerow(dict(row, annotator='A2', active_seconds=0))
+        writer.writerow(dict(row, annotator='A2', active_seconds='nan'))
     for role in ('A5', 'A1', 'A2'):
         monkeypatch.setattr(api, 'identity_for_request', lambda r: dict(role=role))
         result = portal.get('/automation/status').json()
@@ -310,7 +305,8 @@ setImmediate(async()=>{
  const nodes=()=>{let all=[];function walk(n){all.push(n);n.children.forEach(walk);}walk(root);return all;};
  assert(nodes().some(n=>n.textContent==='Pilot · 7 ảnh'));
  assert(nodes().some(n=>n.textContent==='✓ Đã ghi timing'));
- assert.equal(nodes().filter(n=>n.className==='btn').length,2);
+ assert.equal(nodes().filter(n=>n.className==='btn').length,1);
+ assert(!nodes().some(n=>(n.href||'').includes('/timer.html')));
  assert(nodes().some(n=>n.tag==='table'));assert(!nodes().some(n=>n.tag==='pre'));
  doc.createTextNode=text=>({textContent:text});
  for(const audit of [true,false]){

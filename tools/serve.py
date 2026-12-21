@@ -23,6 +23,18 @@ def configure_demo_env(host, demo_dir):
                 ANNOTABENCH_IMAGES=str(root / "images"), ANNOTABENCH_AUTOMATION=str(root / "automation"))
 
 
+# Chặn --local-review ngoài loopback và trỏ portal về thư mục run/ảnh thật ở chế độ chỉ đọc.
+def configure_local_review_env(host, runs_dir="artifacts/runs", images_dir="artifacts/images"):
+    """Prepare a read-only loopback session for reviewing recorded runs without CVAT."""
+    if host not in ("127.0.0.1", "::1", "localhost"):
+        raise ValueError("Local review mode is restricted to loopback hosts only")
+    return dict(
+        ANNOTABENCH_LOCAL_REVIEW="1",
+        ANNOTABENCH_RUNS=str(Path(runs_dir).resolve()),
+        ANNOTABENCH_IMAGES=str(Path(images_dir).resolve()),
+    )
+
+
 # Đọc tham số CLI và thực hiện các bước của công cụ, giữ nguyên thông báo và mã thoát.
 def main():
     parser = argparse.ArgumentParser()
@@ -31,11 +43,20 @@ def main():
     parser.add_argument("--strictPort", action="store_true")
     parser.add_argument("--demo", action="store_true")
     parser.add_argument("--demo-dir", default="artifacts/demo")
+    parser.add_argument("--local-review", action="store_true")
+    parser.add_argument("--runs-dir", default="artifacts/runs")
+    parser.add_argument("--images-dir", default="artifacts/images")
     args = parser.parse_args()
+    if args.demo and args.local_review:
+        parser.error("--demo and --local-review cannot be used together")
     if args.demo:
         os.environ.update(configure_demo_env(args.host, args.demo_dir))
         host = f"[{args.host}]" if ":" in args.host else args.host
         print(f"DEMO TỔNG HỢP (read-only): http://{host}:{args.port}")
+    elif args.local_review:
+        os.environ.update(configure_local_review_env(args.host, args.runs_dir, args.images_dir))
+        host = f"[{args.host}]" if ":" in args.host else args.host
+        print(f"XEM CỤC BỘ (read-only): http://{host}:{args.port}")
     uvicorn.run("annotabench.api:app", host=args.host, port=args.port)
 
 

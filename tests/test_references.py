@@ -128,6 +128,11 @@ def test_final_lock_requires_current_audited_evaluated_reference(tmp_path,monkey
     write_json(result,dict(provenance=dict(reference=digest(new))))
     Path('weights.pt').write_bytes(b'fixture')
     write_json('configs/automation.json',dict(inference={},weights='weights.pt'))
+    write_json('configs/benchmark.json', dict(data_kind='synthetic_fixture'))
+    write_json('artifacts/data/final.reference.json', ref)
+    write_json('artifacts/data/assignments.json', sample()[1])
+    Path('docs').mkdir()
+    Path('docs/annotation-guide.md').write_text('Guide', encoding='utf-8')
     assert client.post('/automation/final-lock',json=payload).status_code==200
 
 

@@ -1,31 +1,46 @@
-M49 · AnnotaBench · Điểm vào nhanh (cập nhật 30/11/2026)
+M49 · AnnotaBench · Điểm vào nhanh (5 lớp × 4 tầng · ClickHouse Telemetry · Hallmark Cobalt/Dusk)
 
-1. Đọc README.md từ thư mục chứa pyproject.toml để xem trạng thái hiện tại.
-   Python 3.10+; Node cần cho kiểm thử JavaScript Timer/Dashboard; Pillow >=13,<14.
-2. Tạo môi trường (PowerShell): python -m venv .venv
-3. Cài và xem demo (một dòng PowerShell):
+1. Đọc README.md tại thư mục gốc repository (nơi chứa pyproject.toml) để xem trạng thái hiện tại.
+   Python 3.10+; Node.js cần cho 2 kịch bản kiểm thử JavaScript (Auth & Dashboard); Pillow >=13,<14.
+2. Tạo môi trường ảo (PowerShell): python -m venv .venv
+3. Cài và xem demo cục bộ (một dòng PowerShell):
    .\.venv\Scripts\python.exe -m pip install -e ".[test]"; if ($LASTEXITCODE -eq 0) { .\.venv\Scripts\python.exe tools/serve.py --demo --port 8000 }
-4. Mở http://127.0.0.1:8000 để xem synthetic_fixture.
+4. Mở http://127.0.0.1:8000 để xem synthetic_fixture (giao diện 3 tab Tổng quan / Soi nhãn / Chi phí & ROI).
    --demo chỉ loopback, chỉ đọc, tạo fixture cô lập ở artifacts/demo/.
    Chặn run real, endpoint reference và thao tác ghi; không dùng số demo làm benchmark.
-5. Kiểm thử: .\.venv\Scripts\python.exe -m pytest -q
-   Mốc 30/11: 383 passed, 0 failed, 0 skipped, 1 warning; xem docs/validation.md.
+   --local-review chỉ loopback, chỉ đọc, cho phép mở xem các run real trong artifacts/runs/ không cần CVAT.
+5. Kiểm thử toàn bộ: .\.venv\Scripts\python.exe -m pytest -q
+   Bộ test tự động: 503 passed, 0 failed, 0 skipped (22 file Python + 2 script Node JS); xem docs/validation.md.
 
-Tài liệu theo vai trò:
-- README.md: năng lực hệ thống, CLI BDD100K/KITTI, Docker và giấy phép.
-- docs/annotator-quickstart.md: AG-02, đăng nhập, block, Timer, review và nộp bài.
-- docs/annotation-guide.md và docs/protocol.md: taxonomy, quy tắc và phương pháp.
-- docs/automation.md: C-02a–f, reference revision/audit, khóa Final và công cụ.
-- docs/validation.md: bằng chứng kỹ thuật và danh sách chưa kiểm chứng thực tế.
-- notebooks/Inference_Colab_Kaggle.ipynb: inference cloud, cần dữ liệu và tài nguyên.
+Năng lực lõi hiện tại:
+- Taxonomy 5 lớp (car, heavy_vehicle, pedestrian, two_wheeler, traffic_light) × 4 tầng
+  (day_clear, night_clear, adverse_weather, dense_occluded), Anchoring Bias, IAA, 5 hành động HITL từng hộp.
+- Đo thời gian tự động qua ClickHouse Telemetry của CVAT (/automation/telemetry/{split}/sync & --step telemetry);
+  không còn dùng Timer web thủ công (đã gỡ bỏ).
+- Quản lý Ground truth COCO JSON (<= 20 MiB) tại /reference.html?split=pilot|final (A5) và phân quyền Portal
+  tại /members.html (/admin/members, mỗi vai A1-A4 gắn đúng một tài khoản, có thể nhiều A5).
+- CLI 10 subcommands (python -m annotabench.cli): prepare, prepare-kitti, assign, infer, export-cvat,
+  import-cvat, evaluate-prelabel, evaluate, downstream-export, downstream-train.
+- Hàm Nuclio prelabel 5 lớp cho CVAT đặt ngay tại nuclio-yolo-coco-bdd5/ (đã có unit test hợp đồng & SHA-256).
+
+Tài liệu & thành phần theo vai trò:
+- README.md: tổng quan hệ thống, 10 lệnh CLI, Ground truth/Phân quyền, Docker và giấy phép.
+- docs/annotator-quickstart.md: hướng dẫn A1-A4 (đăng nhập, Workflow, làm trên CVAT, đo timing tự động) và checklist A5.
+- docs/annotation-guide.md và docs/protocol.md: taxonomy 5 lớp, 4 tầng, quy tắc hộp và phương pháp nghiên cứu.
+- docs/automation.md: vận hành CVAT, ClickHouse telemetry, reference revision/audit, khóa Final và công cụ hậu kiểm.
+- docs/validation.md: bằng chứng kỹ thuật (503 passed) và danh sách chưa kiểm chứng thực tế.
+- docs/PROJECT_STRUCTURE_BE_FE.md: bản đồ Backend, Frontend buildless và điểm cần sửa.
+- nuclio-yolo-coco-bdd5/README.md: cấu hình & triển khai hàm Nuclio COCO -> BDD5 cho CVAT.
+- deliverables/README.md: bộ tài liệu bàn giao Word, PPTX và các báo cáo tổng hợp.
+- notebooks/Inference_Colab_Kaggle.ipynb: inference cloud GPU, cần dữ liệu và tài nguyên.
 - docs/references.md: nguồn chính thức, giấy phép dataset và dependency.
 
-Bàn giao mới: python tools/build_delivery.py --workspace . --output delivery.zip --include-file START_HERE.txt
-Allowlist và quét bí mật chặn file không an toàn; ZIP có SHA256SUMS.json mới.
-START_HERE.txt được thêm tường minh vào delivery_reports/ vì chưa nằm trong allowlist mặc định.
-Lịch sử bàn giao đợt đầu 27/11/2026 (17 test ban đầu) và cập nhật mới nhất được ghi nhận trong docs/validation.md.
+Đóng gói bàn giao ngoại tuyến:
+  python tools/build_delivery.py --workspace . --output delivery.zip --include-file START_HERE.txt
+Allowlist (gồm cả nuclio-yolo-coco-bdd5/ và .github/) cùng bộ quét bí mật fail-closed chặn file không an toàn
+và sinh SHA256SUMS.json mới; START_HERE.txt được đưa vào delivery_reports/ qua --include-file.
 
-Đã kiểm chứng phần mềm và CVAT sandbox cô lập (sai số 0.0 px), chưa thu benchmark người.
-Cần kiểm chứng máy khách Tailscale khác mạng, audit thật của A5, phiên Pilot/Final,
-KITTI thật, trình duyệt/Excel thực tế, docker build và GitHub Actions từ xa.
+Đã kiểm chứng phần mềm tự động và CVAT sandbox cô lập (sai số 0.0 px); chưa thu benchmark người hoàn chỉnh qua Pilot/Final.
+Cần kiểm chứng máy khách Tailscale khác mạng, audit thật của A5, phiên Pilot/Final, cụm Nuclio thật,
+KITTI thật, huấn luyện downstream thật và docker build thực tế.
 Không đưa reference cho annotator; không coi nhãn AI là công người hoặc tự ký audit.

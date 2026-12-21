@@ -60,9 +60,8 @@ def test_worker_only_sees_own_tasks_and_cannot_impersonate(enrolled):
     assert 'secret' not in json.dumps(payload)
     assert enrolled.post('/automation/audit/pilot',json={},headers=headers).status_code==403
     assert enrolled.post('/automation/final-lock',json={},headers=headers).status_code==403
-    import uuid
-    timing=dict(session_id=str(uuid.uuid4()),annotator='A2',workflow='ai_assisted',block='pilot_A2_ai_assisted',active_seconds=1,wall_seconds=2)
-    assert enrolled.post('/automation/timings',json=timing,headers=headers).status_code==403
+    assert enrolled.post('/automation/telemetry/pilot/sync',json={},headers=headers).status_code==403
+    assert enrolled.get('/timer.html').status_code==403
 
 
 # Bảo vệ vòng đời phiên và yêu cầu ghi có kiểm tra CSRF.
@@ -83,23 +82,15 @@ def test_manager_can_access_runs(enrolled):
     assert enrolled.get('/runs').status_code==200
 
 
-def test_worker_timer_html_loads_identity_guard_after_timer_and_starts_locked(enrolled):
-    from html.parser import HTMLParser
-    class Page(HTMLParser):
-        def __init__(self):
-            super().__init__();self.scripts=[];self.elements={}
-        def handle_starttag(self,tag,attrs):
-            attrs=dict(attrs)
-            if tag=='script':self.scripts.append(attrs.get('src'))
-            if attrs.get('id'):self.elements[attrs['id']]=attrs
+def test_removed_timer_assets_and_endpoint_are_unavailable(enrolled):
     signin(enrolled)
-    response=enrolled.get('/timer.html');assert response.status_code==200
-    page=Page();page.feed(response.text)
-    assert page.scripts==['/auth.js','/timer.js','/timer-identity.js']
-    assert page.elements['annotator'].get('value')==''
-    assert 'disabled' in page.elements['annotator'] and 'disabled' in page.elements['start']
-    for script in page.scripts:
-        assert enrolled.get(script).status_code==200
+    for path in ('/timer.html', '/timer.js', '/timer-identity.js'):
+        assert enrolled.get(path).status_code == 403
+    assert enrolled.post('/automation/timings', json={}).status_code == 403
+    headers = signin(enrolled, 'manager')
+    for path in ('/timer.html', '/timer.js', '/timer-identity.js', '/automation/timings'):
+        assert enrolled.get(path).status_code == 404
+    assert enrolled.post('/automation/timings', json={}, headers=headers).status_code in (404, 405)
 
 
 # Reference và audit phải dùng quyền quản lý cùng danh tính đã xác thực.
@@ -126,7 +117,7 @@ def test_static_cache_and_gzip_preserve_security(monkeypatch):
         assert response.headers['X-Content-Type-Options'] == 'nosniff'
         assert response.headers['X-Frame-Options'] == 'DENY'
         assert response.headers.get('etag')
-    for path in ('/', '/timer.html', '/login.html', '/health', '/automation/status'):
+    for path in ('/', '/workflow.html', '/login.html', '/health', '/automation/status'):
         assert client.get(path).headers['Cache-Control'] == 'no-store'
 
 
@@ -156,3 +147,107 @@ const source=fs.readFileSync('src/annotabench/static/auth.js','utf8');
 """
     result = subprocess.run(['node', '-e', script], capture_output=True, text=True, encoding='utf-8')
     assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize('path', ['/members.html', '/members.js', '/admin/members'])
+def test_members_manager_only(enrolled, path):
+    assert enrolled.get(path).status_code == 401
+    headers = signin(enrolled)
+    assert enrolled.get(path).status_code == 403
+    assert enrolled.put('/admin/members', json={}, headers=headers).status_code == 403
+    assert enrolled.post('/automation/reference/pilot', json={}, headers=headers).status_code == 403
+
+
+def test_members_update_revokes_sessions_and_rejects_stale_or_self_removal(enrolled):
+    headers = signin(enrolled, 'manager')
+    original = enrolled.get('/admin/members').json()
+    users = dict(original['users'], alice=dict(id=11, role='A2'))
+    payload = dict(users=users, version=original['version'])
+    assert enrolled.put('/admin/members', json=payload).status_code == 403
+    updated = enrolled.put('/admin/members', json=payload, headers=headers)
+    assert updated.status_code == 200
+    assert enrolled.put('/admin/members', json=payload, headers=headers).status_code == 409
+    for invalid in ({'alice': users['alice']}, dict(users, alice=dict(id=15, role='A1')), dict(users, alice=dict(id=11, role='admin'))):
+        assert enrolled.put('/admin/members', json=dict(users=invalid, version=updated.json()['version']), headers=headers).status_code == 422
+    worker = TestClient(api.app)
+    signin(worker)
+    assert worker.get('/auth/me').json()['role'] == 'A2'
+    payload = dict(users=original['users'], version=updated.json()['version'])
+    assert enrolled.put('/admin/members', json=payload, headers=headers).status_code == 200
+    assert worker.get('/auth/me').status_code == 401
+
+
+def test_revoked_session_does_not_return_when_original_role_is_restored(enrolled):
+    worker = TestClient(api.app)
+    signin(worker)
+    headers = signin(enrolled, 'manager')
+    original = enrolled.get('/admin/members').json()
+    changed = dict(original['users'], alice=dict(id=11, role='A2'))
+    response = enrolled.put('/admin/members', json=dict(users=changed, version=original['version']), headers=headers)
+    assert response.status_code == 200
+    restored = enrolled.put('/admin/members', json=dict(users=original['users'], version=response.json()['version']), headers=headers)
+    assert restored.status_code == 200
+    assert worker.get('/auth/me').status_code == 401
+
+
+def test_members_reject_ambiguous_role_and_fail_closed_on_broken_config(enrolled, tmp_path):
+    headers = signin(enrolled, 'manager')
+    state = enrolled.get('/admin/members').json()
+    ambiguous = dict(state['users'], another=dict(id=16, role='A1'))
+    assert enrolled.put('/admin/members', json=dict(users=ambiguous, version=state['version']), headers=headers).status_code == 422
+    (tmp_path / 'access.json').write_text('{broken', encoding='utf-8')
+    assert enrolled.get('/auth/me').status_code == 401
+    assert enrolled.post('/auth/login', json=dict(username='alice', password='correct')).status_code == 401
+
+
+def test_ground_truth_bounds_streamed_upload_and_rejects_malformed_json(enrolled, monkeypatch):
+    headers = signin(enrolled, 'manager')
+    monkeypatch.setattr(api, 'MAX_REFERENCE_BYTES', 128)
+    assert enrolled.post('/automation/reference/pilot', content=iter([b' ' * 100, b' ' * 100]), headers=headers).status_code == 413
+    for body in (b'{invalid', b'[]', b'null', b'\xff'):
+        assert enrolled.post('/automation/reference/pilot', content=body, headers=headers).status_code == 422
+    assert not (api.AUTOMATION.parent / 'data/pilot.reference.json').exists()
+
+
+def test_ground_truth_upload_versions_validation_and_locks(enrolled):
+    from copy import deepcopy
+    from test_automation import sample
+    from annotabench.data import digest, read_json
+    ref, _ = sample()
+    payload = dict(reference=ref, notes='Reviewed source', reference_sha256=None)
+    route = '/automation/reference/pilot'
+    assert enrolled.post(route, json=payload).status_code == 401
+    headers = signin(enrolled, 'manager')
+    assert enrolled.post(route, json=payload).status_code == 403
+    result = enrolled.post(route, json=payload, headers=headers)
+    assert result.status_code == 200 and result.json()['audit_current'] is False
+    current = api.AUTOMATION.parent / 'data/pilot.reference.json'
+    assert read_json(current) == ref
+    assert enrolled.post(route, json=payload, headers=headers).status_code == 409
+    revised = deepcopy(ref)
+    revised['annotations'] = [dict(id=1, image_id=1, category_id=1, bbox=[1, 1, 10, 10])]
+    payload.update(reference=revised, reference_sha256=digest(ref))
+    assert enrolled.post(route, json=payload, headers=headers).status_code == 200
+    history = api.AUTOMATION / 'pilot/references'
+    assert read_json(history / f'{digest(ref)}.json') == ref
+    records = [read_json(p) for p in (history / 'revisions').glob('*.json')]
+    assert len(records) == 2 and all(r['reviewer'] == 'manager' for r in records)
+    payload['reference_sha256'] = digest(revised)
+    bad = deepcopy(revised); bad['images'][0]['width'] += 1
+    assert enrolled.post(route, json=dict(payload, reference=bad), headers=headers).status_code == 422
+    for invalid in ({}, None, dict(revised, annotations=[dict(id=1, image_id=1, category_id=1, bbox=[-1, 0, 1, 1])])):
+        assert enrolled.post(route, json=dict(payload, reference=invalid), headers=headers).status_code == 422
+    assert read_json(current) == revised
+    write_json(api.AUTOMATION / 'pilot/status.json', dict(status='evaluated'))
+    assert enrolled.post(route, json=payload, headers=headers).status_code == 409
+    assert enrolled.post('/automation/reference/unknown', json=payload, headers=headers).status_code == 404
+
+
+def test_login_reports_cvat_outage_without_leaking_details(enrolled, monkeypatch):
+    from annotabench.automation import CVAT
+    def offline(*args):
+        raise ConnectionError("fixture upstream details")
+    monkeypatch.setattr(CVAT, "request", offline)
+    response = enrolled.post("/auth/login", json={"username": " alice ", "password": "fixture"})
+    assert response.status_code == 503
+    assert response.json() == {"detail": "CVAT unavailable"}

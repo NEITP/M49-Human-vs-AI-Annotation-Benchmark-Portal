@@ -72,6 +72,28 @@ def test_validation(reference,change):
     with pytest.raises(ValueError):validate(data,reference)
 
 
+@pytest.mark.parametrize("field,value", [
+    ("id", True), ("id", 1.0), ("width", float("nan")), ("height", float("inf")),
+    ("width", True), ("file_name", ""), ("file_name", "C:\\images\\a.jpg"),
+    ("file_name", "..\\outside.jpg"), ("file_name", "C:relative.jpg"),
+    ("attributes", None),
+])
+def test_reject_invalid_image_metadata_on_every_platform(reference, field, value):
+    candidate = deepcopy(reference)
+    candidate['images'][0][field] = value
+    with pytest.raises(ValueError):
+        validate(candidate)
+
+
+@pytest.mark.parametrize("field,value", [("bbox", [True, 0, 1, 1]), ("bbox", None),
+    ("bbox", [0, 0, 1]), ("score", True), ("category_id", True), ("image_id", 1.0)])
+def test_reject_invalid_annotation_types(reference, field, value):
+    candidate = deepcopy(reference)
+    candidate['annotations'][0][field] = value
+    with pytest.raises(ValueError):
+        validate(candidate)
+
+
 # Bảo vệ hồi quy ID annotation: chỉ chấp nhận số nguyên dương, không nhận bool.
 @pytest.mark.parametrize("with_reference", [False, True])
 @pytest.mark.parametrize("annotation_id", [0, -1, False, True, 1.5, 1.0, "1", None])
@@ -194,7 +216,7 @@ def test_normal_cli_prepare_and_export(tmp_path,monkeypatch):
     final=read_json(tmp_path/"data/final.reference.json")
     assert not {im["file_name"] for im in pilot["images"]} & {im["file_name"] for im in final["images"]}
     assert all(len(im["sha256"])==64 for im in final["images"])
-    assert {a["category_id"] for a in final["annotations"]} == {1,4}
+    assert {a["category_id"] for a in final["annotations"]} == {1,3}
     exported=tmp_path/"export.zip"
     monkeypatch.setattr(sys,"argv",["annotabench","export-cvat","--annotations",str(tmp_path/"data/final.reference.json"),"--output",str(exported)])
     main()

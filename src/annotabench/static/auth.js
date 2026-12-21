@@ -1,3 +1,5 @@
+// Apply the saved theme before page paint; storage/DOM may be unavailable in VM checks.
+try { const theme = globalThis.localStorage?.getItem?.("m49-theme"); document.documentElement?.setAttribute?.("data-theme", theme === "dusk" ? "dusk" : "cobalt"); } catch (_) {}
 // Dịch lỗi API, không đưa chi tiết nội bộ lên giao diện.
 function m49ErrorMessage(value) {
   const detail = String(value || "");
@@ -32,22 +34,6 @@ function m49ErrorMessage(value) {
       "Thời gian đã khóa sau đánh giá. Dữ liệu cũ được giữ; liên hệ A5.",
     ],
     [
-      "Session ID already",
-      "Mã phiên đã có số liệu khác. Bản gốc được giữ; liên hệ A5 để kiểm tra.",
-    ],
-    [
-      "Session must match",
-      "Phiên phải khớp block CVAT được giao. Mở timer từ trang Quy trình.",
-    ],
-    [
-      "Cannot submit timing",
-      "Chỉ được gửi thời gian cho vai trò của mình. Kiểm tra tài khoản đăng nhập.",
-    ],
-    [
-      "Valid session UUID",
-      "Phiên hoặc thời lượng chưa hợp lệ. Kiểm tra thời gian và liên hệ A5.",
-    ],
-    [
       "Reference changed",
       "Tham chiếu đã thay đổi. Tải lại trang và kiểm tra phiên bản trước khi xác nhận.",
     ],
@@ -75,13 +61,13 @@ function m49ErrorMessage(value) {
 if (typeof window !== "undefined") window.m49ErrorMessage = m49ErrorMessage;
 // Khởi tạo danh tính và thêm CSRF cho yêu cầu ghi cùng origin; quyền truy cập vẫn do máy chủ kiểm tra.
 const nativeFetch = window.fetch.bind(window);
-// Hết phiên thì mời đăng nhập tab mới để giữ trang timer và số liệu chưa gửi.
+// Hết phiên thì mời đăng nhập tab mới để giữ trạng thái trang hiện tại.
 function signInNotice() {
   if (document.getElementById("session-expired")) return;
   const p = document.createElement("p");
   p.id = "session-expired";
   p.role = "alert";
-  p.textContent = "Phiên đã hết hạn. Dữ liệu timer được giữ. ";
+  p.textContent = "Phiên đã hết hạn. Dữ liệu hiện tại được giữ. ";
   const a = document.createElement("a");
   a.href = "/login.html";
   a.target = "_blank";
@@ -106,13 +92,6 @@ const identityReady = nativeFetch("/auth/me").then(async (r) => {
   const button = document.createElement("button");
   button.textContent = "Đăng xuất · " + user.username;
   button.onclick = async () => {
-    if (
-      localStorage.getItem("annotabench-timer") &&
-      !confirm(
-        "Có phiên timer chưa lưu. Đăng xuất sẽ giữ phiên trên máy này; hãy dùng lại đúng tài khoản để tiếp tục.",
-      )
-    )
-      return;
     const response = await fetch("/auth/logout", { method: "POST" });
     if (response.ok) location.href = "/login.html";
   };
@@ -124,7 +103,7 @@ const identityReady = nativeFetch("/auth/me").then(async (r) => {
   else document.body.prepend(button);
   return user;
 });
-// Yêu cầu ghi cùng origin lấy lại X-M49-CSRF từ danh tính hiện hành; 401 giữ timer để người dùng đăng nhập và gửi lại.
+// Yêu cầu ghi cùng origin lấy lại X-M49-CSRF từ danh tính hiện hành; 401 giữ trang khi đang gửi ghi để người dùng đăng nhập và thử lại.
 window.fetch = async (url, options = {}) => {
   const target = new URL(
     typeof url === "string" ? url : url.url,
@@ -149,9 +128,7 @@ window.fetch = async (url, options = {}) => {
   const response = await nativeFetch(url, options);
   if (response.status === 401) {
     if (writing) signInNotice();
-    else if (!localStorage.getItem("annotabench-timer"))
-      location.href = "/login.html";
-    else signInNotice();
+    else location.href = "/login.html";
   }
   return response;
 };

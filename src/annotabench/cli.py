@@ -1,5 +1,6 @@
 """Điểm vào dòng lệnh cho chuẩn bị dữ liệu, trao đổi CVAT và đánh giá benchmark."""
 import argparse
+import json
 import zipfile
 from pathlib import Path
 
@@ -7,7 +8,7 @@ from .data import WORKFLOWS, import_coco, read_json, validate, write_json
 from .pipeline import assignments, evaluate_prelabel, evaluate_run, infer, prepare, prepare_kitti, read_timings, timing_breakdown
 
 
-# Khai báo và điều phối tám subcommand; kiểm tra dữ liệu tại ranh giới nhập/xuất.
+# Khai báo và điều phối mười subcommand; kiểm tra dữ liệu tại ranh giới nhập/xuất.
 def main():
     parser = argparse.ArgumentParser(description="AnnotaBench M49 CLI")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -26,7 +27,7 @@ def main():
     command.add_argument("--pilot", type=int, default=12)
     command.add_argument("--final", type=int, default=48)
     command.add_argument("--seed", type=int, default=17)
-    command.add_argument("--van-policy", choices=["exclude", "car", "truck"], default="exclude")
+    command.add_argument("--van-policy", choices=["exclude", "car", "heavy_vehicle"], default="exclude")
     command.add_argument("--skip-dontcare-images", action="store_true")
     command = commands.add_parser("assign")
     command.add_argument("--reference", required=True)
@@ -67,6 +68,19 @@ def main():
     command.add_argument("--inference-metadata")
     command.add_argument("--prelabel-seed")
     command.add_argument("--output", default="artifacts/runs")
+    command = commands.add_parser("downstream-export")
+    command.add_argument("--train", required=True)
+    command.add_argument("--val", required=True)
+    command.add_argument("--images", required=True)
+    command.add_argument("--output", required=True)
+    command = commands.add_parser("downstream-train")
+    for option in ("manual", "ai-prelabel", "ai-assisted", "val", "images", "output"):
+        command.add_argument("--" + option, required=True)
+    command.add_argument("--weights", default="yolo26n.pt")
+    command.add_argument("--epochs", type=int, default=40)
+    command.add_argument("--imgsz", type=int, default=640)
+    command.add_argument("--seeds", default="17,23,31")
+    command.add_argument("--device", default="cpu")
     args = parser.parse_args()
     if args.command == "prepare":
         prepare(args.labels,args.images,args.output,args.pilot,args.final,args.seed)
@@ -82,10 +96,17 @@ def main():
         write_json(args.output,import_coco(reference,[read_json(p) for p in args.exports]))
     elif args.command == "export-cvat":
         data = validate(read_json(args.annotations))
-        import json
         Path(args.output).parent.mkdir(parents=True,exist_ok=True)
         with zipfile.ZipFile(args.output,"w",zipfile.ZIP_DEFLATED) as archive:
             archive.writestr("annotations/instances_default.json",json.dumps(data))
+    elif args.command == "downstream-export":
+        from .downstream import export_yolo_dataset
+        print(json.dumps(export_yolo_dataset(read_json(args.train), read_json(args.val), args.images, args.output), indent=2))
+    elif args.command == "downstream-train":
+        from .downstream import run_downstream_benchmark
+        seeds = tuple(int(seed.strip()) for seed in args.seeds.split(",") if seed.strip())
+        report = run_downstream_benchmark({"manual": read_json(args.manual), "ai_prelabel": read_json(args.ai_prelabel), "ai_assisted": read_json(args.ai_assisted)}, read_json(args.val), args.images, args.output, args.weights, args.epochs, args.imgsz, seeds, args.device)
+        print(json.dumps(report, indent=2))
     elif args.command == "evaluate-prelabel":
         evaluate_prelabel(read_json(args.reference), read_json(args.ai_prelabel), args.output,
             read_json(args.config), read_json(args.inference_metadata) if args.inference_metadata else None,

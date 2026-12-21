@@ -33,7 +33,7 @@ def build_evidence_ledger(workspace, split="final", mode="preflight", run_dir=No
         "submissions/manual.json", "submissions/ai_assisted.json")]
     if split == "final":
         required.append("artifacts/automation/final-lock.json")
-    optional = [f"{base}/ai_prelabel_seed.json", f"{base}/watcher.json",
+    optional = [f"{base}/ai_prelabel_seed.json", f"{base}/watcher.json", f"{base}/telemetry.json",
                 "artifacts/automation/validation/c02e-live-sandbox.json"]
     files, missing = [], []
     for relative in required + optional:
@@ -121,11 +121,11 @@ def render_results_markdown(result):
              resources.get("human_seconds_per_box"), resources.get("cost"), resources.get("currency")])
     lines += _table(["Workflow", "Precision", "Recall", "F1", "IoU", "mAP", "Human minutes", "AI seconds",
                      "Human seconds/image", "Human seconds/box", "Cost", "Currency"], rows)
-    for title, key in (("Per-class", "per_class"), ("Timeofday (by_timeofday)", "by_timeofday")):
+    for title, key in (("Per-class", "per_class"), ("Timeofday (by_timeofday)", "by_timeofday"), ("Stratum", "by_stratum")):
         lines += ["", "## " + title, ""]
         rows = [[workflow, group] + [values.get(k) for k in ("precision", "recall", "f1", "matched_iou", "tp", "fp", "fn")]
                 for workflow, metric in result.get("metrics", {}).items() for group, values in metric.get(key, {}).items()]
-        lines += _table(["Workflow", "Group", "Precision", "Recall", "F1", "IoU", "TP", "FP", "FN"], rows) if rows else ["Chưa có"]
+        lines += _table(["Workflow", "Group", "Precision", "Recall", "F1", "IoU", "TP", "FP", "FN"], rows) if rows else ["Chưa có (N/A)"]
     lines += ["", "## Timing (timing_breakdown)", ""]
     timing = result.get("timing_breakdown") or {}
     for group in ("by_annotator", "by_block"):
@@ -140,6 +140,8 @@ def render_results_markdown(result):
     lines += ["", "Timing totals: " + _value(timing.get("totals")), ""]
     for title, key in (("ai_prelabel_operating", "ai_prelabel_operating"),
                        ("Correction (denominators: initial_boxes, final_boxes)", "correction"),
+                       ("anchoring_bias", "anchoring_bias"),
+                       ("inter_annotator_agreement", "inter_annotator_agreement"),
                        ("paired_bootstrap", "paired_bootstrap")):
         lines += ["", "## " + title, ""]
         value = result.get(key)
