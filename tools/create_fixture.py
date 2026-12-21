@@ -25,10 +25,11 @@ def create_fixture(output_root="artifacts/demo"):
     reference = dict(info=dict(description="SYNTHETIC SOFTWARE FIXTURE", dataset="synthetic"),
                      images=[], categories=[dict(id=i, name=n) for i, n in enumerate(CLASSES, 1)],
                      annotations=[])
-    # Three populated scenes and one reviewed empty scene, across day and night.
+    # Three populated scenes and one reviewed empty scene, across all five unified classes.
     boxes = [(1, 1, [70, 150, 120, 70]), (1, 4, [400, 100, 35, 140]),
              (2, 2, [80, 120, 180, 110]), (2, 3, [330, 120, 200, 100]),
-             (3, 1, [100, 160, 120, 70]), (3, 4, [450, 110, 35, 130])]
+             (3, 1, [100, 160, 120, 70]), (3, 4, [450, 110, 35, 130]),
+             (1, 5, [540, 20, 30, 50])]
     for index, (image_id, category_id, bbox) in enumerate(boxes, 1):
         reference["annotations"].append(dict(id=index, image_id=image_id,
                                                category_id=category_id, bbox=bbox, iscrowd=0))
@@ -47,19 +48,21 @@ def create_fixture(output_root="artifacts/demo"):
         image.save(buffer, format="PNG")
         files[Path("images") / name] = buffer.getvalue()
         reference["images"].append(dict(id=image_id, file_name=name, width=640, height=360,
-            attributes=dict(timeofday="daytime" if daytime else "night"),
+            attributes=dict(timeofday="daytime" if daytime else "night", weather="rainy" if image_id == 3 else "clear", stratum=("day_clear" if image_id == 1 else "night_clear" if image_id == 2 else "adverse_weather" if image_id == 3 else "dense_occluded")),
             sha256=hashlib.sha256(buffer.getvalue()).hexdigest()))
     manual, prediction, assisted = (deepcopy(reference) for _ in range(3))
     manual["annotations"][0]["bbox"][0] += 4
-    prediction["annotations"].pop()  # A pedestrian is missed.
-    for annotation, score in zip(prediction["annotations"], [0.95, 0.85, 0.75, 0.65, 0.55]):
-        annotation["score"] = score
+    assisted["annotations"][0]["bbox"][0] += 30  # IoU 0.60: a loose assisted box for anchoring bias.
+    prediction["annotations"].pop(next(i for i, a in enumerate(prediction["annotations"]) if a["category_id"] == 4))  # A two_wheeler is missed.
+    for index, annotation in enumerate(prediction["annotations"], 1):
+        annotation["id"] = index
+        annotation["score"] = [0.95, 0.85, 0.75, 0.65, 0.70, 0.55, 0.45, 0.08][index-1]
     prediction["annotations"][0]["bbox"][0] += 8  # Geometry to correct.
-    prediction["annotations"][2]["category_id"] = 1  # Car -> truck correction.
-    # Retain a truck prediction so all four classes appear in the AI snapshot.
+    prediction["annotations"][2]["category_id"] = 1  # Car -> pedestrian correction.
+    # Retain heavy_vehicle and pedestrian predictions so all five classes appear in the AI snapshot.
     prediction["annotations"].extend([
         dict(id=7, image_id=4, category_id=2, bbox=[80, 100, 100, 60], score=0.45, iscrowd=0),
-        dict(id=8, image_id=4, category_id=1, bbox=[300, 100, 80, 50], score=0.08, iscrowd=0)])
+        dict(id=8, image_id=4, category_id=3, bbox=[300, 100, 80, 50], score=0.08, iscrowd=0)])
     seed = filter_predictions(prediction, reference, 0.25)
     csv_buffer = StringIO(newline="")
     writer = csv.DictWriter(csv_buffer, fieldnames=["session_id", "annotator", "workflow", "block", "active_seconds", "wall_seconds"])

@@ -1,12 +1,29 @@
-"""Đọc, ghi, băm và kiểm tra COCO theo hợp đồng bốn lớp của benchmark."""
+"""Đọc, ghi, băm và kiểm tra COCO theo hợp đồng năm lớp của benchmark."""
 import hashlib
 import json
 import math
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
-# Taxonomy cố định: ID 1..4 phải nhất quán giữa reference, CVAT và cả ba workflow.
-CLASSES = ["car", "truck", "bus", "pedestrian"]
+# Taxonomy cố định: ID 1..5 phải nhất quán giữa reference, CVAT và cả ba workflow.
+CLASSES = ["car", "heavy_vehicle", "pedestrian", "two_wheeler", "traffic_light"]
+STRATA = ["day_clear", "night_clear", "adverse_weather", "dense_occluded"]
+BDD_TO_UNIFIED = {"car": "car", "truck": "heavy_vehicle", "bus": "heavy_vehicle", "train": "heavy_vehicle", "pedestrian": "pedestrian", "person": "pedestrian", "rider": "two_wheeler", "bicycle": "two_wheeler", "motorcycle": "two_wheeler", "motor": "two_wheeler", "traffic light": "traffic_light", "traffic_light": "traffic_light"}
+COCO_TO_UNIFIED = {"car": "car", "truck": "heavy_vehicle", "bus": "heavy_vehicle", "train": "heavy_vehicle", "person": "pedestrian", "bicycle": "two_wheeler", "motorcycle": "two_wheeler", "traffic light": "traffic_light"}
 WORKFLOWS = ["manual", "ai_prelabel", "ai_assisted"]
+
+
+def classify_stratum(attributes, annotations):
+    attributes = attributes or {}
+    if attributes.get("stratum") in STRATA:
+        return attributes["stratum"]
+    occluded_count = sum(1 for a in annotations if bool((a.get("attributes") or {}).get("occluded")))
+    if len(annotations) >= 15 and occluded_count >= 6:
+        return "dense_occluded"
+    if str(attributes.get("weather") or "").lower() in {"rainy", "snowy", "foggy"}:
+        return "adverse_weather"
+    if str(attributes.get("timeofday") or "").lower() == "night":
+        return "night_clear"
+    return "day_clear"
 
 
 # Đọc JSON UTF-8 để giữ nguyên dấu tiếng Việt.
@@ -38,19 +55,36 @@ def file_hash(path):
 # Kiểm tra chặt taxonomy, ảnh, ID, hình học và score; không tự sửa dữ liệu lỗi.
 def validate(data, reference=None, require_scores=False):
     """Reject silent image loss, invalid geometry, taxonomy drift and duplicate IDs."""
+    if not isinstance(data, dict) or any(
+        not isinstance(data.get(key), list) or any(not isinstance(row, dict) for row in data[key])
+        for key in ("categories", "images", "annotations")
+    ):
+        raise ValueError("COCO requires images, categories and annotations arrays of objects")
+    if any(type(c.get("id")) is not int or not isinstance(c.get("name"), str) for c in data["categories"]):
+        raise ValueError("Category IDs must be integers and names must be strings")
     categories = {c["id"]: c["name"] for c in data["categories"]}
     if len(categories) != len(data["categories"]) or categories != dict(enumerate(CLASSES, 1)):
-        raise ValueError("Categories must use IDs 1..4 for car, truck, bus, pedestrian")
+        raise ValueError("Categories must use IDs 1..5 for car, heavy_vehicle, pedestrian, two_wheeler, traffic_light")
+    for image in data["images"]:
+        if type(image.get("id")) is not int or image["id"] < 0:
+            raise ValueError("Image ID must be a nonnegative integer")
+        filename = image.get("file_name")
+        if not isinstance(filename, str) or not filename.strip() or "\x00" in filename:
+            raise ValueError("file_name must be a nonempty relative path")
+        # Check both path syntaxes regardless of the host OS (Windows development/Linux CI).
+        paths = (PurePosixPath(filename), PureWindowsPath(filename))
+        if any(path.anchor or ".." in path.parts or not path.name for path in paths):
+            raise ValueError("file_name must be a relative path without traversal")
+        for key in ("width", "height"):
+            value = image.get(key)
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
+                raise ValueError("Invalid image dimensions")
+        if "attributes" in image and not isinstance(image["attributes"], dict):
+            raise ValueError("Image attributes must be an object")
     images = {im["id"]: im for im in data["images"]}
     names = {im["file_name"] for im in data["images"]}
     if not images or len(images) != len(data["images"]) or len(names) != len(images):
         raise ValueError("Empty dataset, duplicate image ID or duplicate file_name")
-    for image in images.values():
-        if image["width"] <= 0 or image["height"] <= 0:
-            raise ValueError("Invalid image dimensions")
-        name = Path(image["file_name"])
-        if name.is_absolute() or ".." in name.parts:
-            raise ValueError("file_name must be a relative path without traversal")
     ids = set()
     for annotation in data["annotations"]:
         ann_id = annotation.get("id")
@@ -60,11 +94,14 @@ def validate(data, reference=None, require_scores=False):
         if annotation["id"] in ids:
             raise ValueError("Duplicate annotation ID")
         ids.add(annotation["id"])
-        if annotation["image_id"] not in images or annotation["category_id"] not in categories:
+        if (type(annotation.get("image_id")) is not int or type(annotation.get("category_id")) is not int
+                or annotation["image_id"] not in images or annotation["category_id"] not in categories):
             raise ValueError("Unknown image or category")
+        if not isinstance(annotation.get("bbox"), (list, tuple)) or len(annotation["bbox"]) != 4:
+            raise ValueError("bbox must contain four numeric coordinates")
         x, y, width, height = annotation["bbox"]
         image = images[annotation["image_id"]]
-        if not all(math.isfinite(v) for v in (x, y, width, height)):
+        if not all(not isinstance(v, bool) and isinstance(v, (int, float)) and math.isfinite(v) for v in (x, y, width, height)):
             raise ValueError("Non-finite coordinates")
         # Chỉ dung sai <=1e-3 px ở mép phải/dưới; x/y âm và bbox suy biến vẫn bị từ chối.
         if x < 0 or y < 0 or width <= 0 or height <= 0 or x + width > image["width"] + 1e-3 or y + height > image["height"] + 1e-3:
@@ -74,7 +111,7 @@ def validate(data, reference=None, require_scores=False):
             raise ValueError("MVP requires audited reference without crowd/ignore regions")
         if require_scores and "score" not in annotation:
             raise ValueError("AI annotations require confidence scores")
-        if "score" in annotation and (not math.isfinite(annotation["score"]) or not 0 <= annotation["score"] <= 1):
+        if "score" in annotation and (isinstance(annotation["score"], bool) or not isinstance(annotation["score"], (int, float)) or not math.isfinite(annotation["score"]) or not 0 <= annotation["score"] <= 1):
             raise ValueError("Invalid confidence score")
     if reference is not None:
         expected = {im["id"]: (im["file_name"], im["width"], im["height"]) for im in reference["images"]}

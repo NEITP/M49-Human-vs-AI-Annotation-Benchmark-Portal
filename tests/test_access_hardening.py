@@ -61,14 +61,7 @@ def test_missing_role_stops_sync_before_any_cvat_call(tmp_path,monkeypatch,users
     assert not (tmp_path/'state.json').exists()
 
 
-def test_browser_timer_defaults_to_authenticated_identity_and_blocks_other_session():
-    import shutil,subprocess
-    if not shutil.which('node'):
-        pytest.skip('Node needed for browser identity state simulation')
-    subprocess.run(['node','tests/timer_identity_check.js'],check=True,capture_output=True,text=True)
-
-
-def test_expired_session_does_not_navigate_away_during_timing_save():
+def test_expired_session_does_not_navigate_away_during_write():
     import shutil,subprocess
     if not shutil.which('node'):
         pytest.skip('Node needed for session expiry simulation')

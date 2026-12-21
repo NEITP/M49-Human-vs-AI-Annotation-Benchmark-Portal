@@ -1,23 +1,23 @@
 # M49 · AnnotaBench
 
-Benchmark manual / AI-prelabel / AI-assisted trên BDD100K và KITTI 2D. Python 3.10+, portal FastAPI với HTML/CSS/JavaScript buildless và kho run JSON theo hash. Inference hỗ trợ CPU hoặc Colab/Kaggle qua `notebooks/Inference_Colab_Kaggle.ipynb`.
+Hệ thống benchmark ba quy trình gán nhãn **Manual**, **AI-prelabel** và **AI-assisted** trên tập ảnh giao thông đô thị (`BDD100K` và `KITTI 2D`) với taxonomy chuẩn 5 lớp (`car`, `heavy_vehicle`, `pedestrian`, `two_wheeler`, `traffic_light`) và 4 tầng điều kiện cảnh (`day_clear`, `night_clear`, `adverse_weather`, `dense_occluded`). Portal xây dựng trên FastAPI với giao diện HTML/CSS/JavaScript buildless (giao diện **Hallmark Cobalt / Dusk** 3 tab), kho run JSON theo hash SHA-256, hỗ trợ inference CPU hoặc GPU cloud qua [`notebooks/Inference_Colab_Kaggle.ipynb`](notebooks/Inference_Colab_Kaggle.ipynb), hàm Nuclio [`nuclio-yolo-coco-bdd5/`](nuclio-yolo-coco-bdd5/) và runner huấn luyện downstream YOLO chống rò rỉ. Điểm vào nhanh xem tại [`START_HERE.txt`](START_HERE.txt).
 
 ## Trạng thái hệ thống
 
-Các cổng kỹ thuật trước Pilot/Final đã được triển khai qua C-02a–f, AG-02 và Wave 2–3:
+Hệ thống đã hoàn thiện các cổng kỹ thuật từ C-02a–f và các đợt nâng cấp W1–W5:
 
-- Đa người dùng với tài khoản riêng, RBAC A1–A4/A5, CSRF, cookie phiên và CVAT Gateway; annotator không được xem reference hoặc dashboard đối chiếu.
-- Revision/audit tham chiếu có phiên bản; sửa nhãn giữ task và bài người, yêu cầu audit lại đúng hash. Timer được gia cố, kiểm tra block/session và khóa timing sau `evaluated`.
-- Early `task_snapshots`, watcher health/log rotation, `block_order` và khóa Final mở rộng qua `verify_final_lock()`.
-- Tùy chọn hai ngưỡng `conf` / `cvat_seed_conf`: giữ snapshot confidence thấp để tính AP, seed CVAT đã lọc để đo công sửa. Adapter KITTI 2D và `evaluate-prelabel` đánh giá AI độc lập đa dataset.
-- Dashboard có lớp phủ TP/FP/FN, chỉ số từng ảnh, biểu đồ F1/thời gian/chỉnh sửa, phân rã timing, JSON và CSV; AG-02 có hướng dẫn annotator riêng.
-- Ba công cụ hậu kiểm `analyze_pilot.py`, `build_evidence.py`, `build_delivery.py`; cấu hình CI và Docker, giấy phép MIT, Pillow 13.
+- **Quản lý truy cập & bảo mật:** Tài khoản CVAT riêng, RBAC phân tách `A1–A4` và `A5`, cookie phiên `HttpOnly`/`SameSite=Strict`, CSRF header `X-M49-CSRF` và [`cvat_gateway.py`](src/annotabench/cvat_gateway.py); annotator không thể truy cập nhãn tham chiếu hoặc dashboard đối chiếu.
+- **Tham chiếu, Timing CVAT & Khóa Final:** Revision/audit tham chiếu theo SHA-256 qua `tools/revise_reference.py`; thời gian thao tác (`active_seconds`, `wall_seconds`) tự động tổng hợp vào `timings.csv` từ log sự kiện CVAT ClickHouse cho block đã `completed` và khóa chỉnh sửa sau `evaluated` (`409`); early `task_snapshots`, watcher health/log rotation, `block_order` và `verify_final_lock()`.
+- **Ngưỡng vận hành & đa dataset:** Chế độ hai ngưỡng `conf` / `cvat_seed_conf` giữ snapshot confidence thấp để tính AP và lọc seed cho CVAT/correction; adapter `KITTI 2D` và lệnh `evaluate-prelabel` chấm AI độc lập.
+- **Engine khoa học 5 lớp & 4 tầng:** Tổng hợp theo 4 tầng (`day_clear`, `night_clear`, `adverse_weather`, `dense_occluded`), phân loại 5 hành động sửa nhãn HITL (`accepted`, `resized`, `relabeled`, `deleted`, `added`), **Anchoring Bias Index**, **Inter-Annotator Agreement (IAA)** khi có overlap thực tế và bootstrap ghép cặp 95% CI.
+- **Dashboard Hallmark Cobalt/Dusk & Telemetry:** Giao diện 3 tab (**Tổng quan**, **Soi nhãn**, **Chi phí**), chuyển đổi theme sáng Cobalt / tối Dusk, lớp phủ TP/FP/FN, lọc theo thành viên (`#annotator-filter`), soi 5 hành động HITL, so sánh 2 workflow song song, giả lập **Cost & ROI** theo quy mô và bảng **Thời gian thao tác từ ClickHouse CVAT (A5)** trên `/workflow.html`.
+- **Downstream & Hậu kiểm:** Runner `downstream-export` / `downstream-train` cho YOLO26n/s kèm kiểm tra chống trùng filename/SHA-256 giữa train và val; ba công cụ hậu kiểm [`tools/analyze_pilot.py`](tools/analyze_pilot.py), [`tools/build_evidence.py`](tools/build_evidence.py), [`tools/build_delivery.py`](tools/build_delivery.py); Docker và CI, giấy phép MIT, Pillow 13.
 
-Bằng chứng phần mềm hiện tại: **383 passed, 0 failed, 0 skipped, 1 warning**; CVAT thật trong sandbox cô lập có sai số bbox **0.0 px**. Chi tiết và giới hạn ở [docs/validation.md](docs/validation.md). Đây là kiểm chứng kỹ thuật, chưa phải kết quả benchmark người. Các bước vận hành tiếp theo gồm đăng nhập từ máy khách Tailscale khác mạng, audit thực tế của A5, phiên gán nhãn Pilot/Final và thu bài; KITTI thật, build container và CI từ xa cũng chưa được kiểm chứng thực tế.
+Bằng chứng phần mềm hiện tại: **503 passed, 0 failed, 0 skipped, 1 warning** (22 file `test_*.py` + 2 script kiểm tra Node JS); CVAT thật trong sandbox cô lập có sai số bbox **0.0 px**; đồng thời đã có công cụ `tools/import_from_main.py` nhập và đánh giá bộ **200 ảnh Golden + 100 ảnh Held-out Val** từ nhánh `main` sang `artifacts/` cùng chế độ xem cục bộ chỉ đọc `--local-review`. Chi tiết và giới hạn xem tại [`docs/validation.md`](docs/validation.md). Các bước chưa kiểm chứng thực tế gồm đăng nhập từ máy khách Tailscale khác mạng, audit thực tế của A5 qua quy trình Pilot/Final mới, cụm Nuclio COCO-BDD5 sản xuất, bộ KITTI thật, huấn luyện downstream thật, build container và CI từ xa.
 
-## Xem nhanh Demo cục bộ (`--demo`, chỉ đọc, không chạm dữ liệu thật)
+## Xem nhanh Demo cục bộ (`--demo`) & Xem kết quả thật (`--local-review`)
 
-Chạy từ thư mục chứa `pyproject.toml`:
+Chạy từ thư mục gốc repository (nơi chứa `pyproject.toml`) trên PowerShell:
 
 ```powershell
 python -m venv .venv
@@ -25,7 +25,16 @@ python -m venv .venv
 .\.venv\Scripts\python.exe tools/serve.py --demo --port 8000
 ```
 
-Mở `http://127.0.0.1:8000`. `--demo` chỉ chạy trên loopback, tạo fixture tổng hợp cô lập ở `artifacts/demo/`, chỉ cho đọc run `synthetic_fixture`. Chế độ này chặn ghi, run `real` và endpoint tham chiếu; số liệu tổng hợp chỉ dùng kiểm tra phần mềm. Không chạy `tools/create_fixture.py` trực tiếp tại workspace có dữ liệu thật.
+Mở `http://127.0.0.1:8000`. Chế độ `--demo` chỉ chạy trên loopback, tạo fixture tổng hợp cô lập ở `artifacts/demo/` và chỉ cho đọc run `synthetic_fixture`. Chế độ này chặn thao tác ghi, run `real` và các endpoint tham chiếu; số liệu tổng hợp chỉ dùng để kiểm tra phần mềm. Không chạy `tools/create_fixture.py` trực tiếp tại workspace có dữ liệu thật.
+
+Để nhập bộ 200 ảnh BDD100K và 100 ảnh validation tách biệt từ nhánh `origin/main`, dùng thư mục làm việc riêng và chỉ thực hiện khi có quyền dùng dữ liệu. Không commit nội dung `artifacts/`. Chỉ dùng `--evaluate --confirm-reference-audit` sau khi người phụ trách đã kiểm tra đúng phiên bản nhãn chuẩn. Nếu chưa kiểm tra, bỏ cả hai cờ để chỉ nhập và chưa chạy bước xem kết quả.
+
+```powershell
+.\.venv\Scripts\python.exe tools/import_from_main.py --git-ref origin/main --evaluate --confirm-reference-audit
+.\.venv\Scripts\python.exe tools/serve.py --local-review --port 8000
+```
+
+Chế độ `--local-review` cũng chỉ chạy trên loopback, chỉ đọc, chặn mọi `POST`/`PUT`/`DELETE` và chặn `/automation/reference*`, chỉ khác `--demo` ở chỗ cho phép mở xem các run `data_kind = "real"` trong `artifacts/runs/`.
 
 ## Kiểm thử
 
@@ -33,11 +42,11 @@ Mở `http://127.0.0.1:8000`. `--demo` chỉ chạy trên loopback, tạo fixtur
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
-Cần Node để chạy kiểm thử JavaScript Timer/Dashboard, tránh skip. Dependency Pillow là `>=13,<14`. GitHub Actions tại [.github/workflows/ci.yml](.github/workflows/ci.yml) dùng Python 3.12 và Node 20; có cấu hình CI chưa chứng minh lượt chạy từ xa thành công.
+Cần **Node.js** để chạy 2 script kiểm tra JavaScript Auth/Dashboard (`tests/*.js`), tránh bị bỏ qua. Dependency Pillow là `>=13,<14`. GitHub Actions tại [`.github/workflows/ci.yml`](.github/workflows/ci.yml) cấu hình chạy trên Python 3.12 và Node 20.
 
-## CLI đa dataset (`BDD100K` & `KITTI`)
+## CLI đa dataset, Đánh giá & Downstream (`10 subcommand`)
 
-Các lệnh dùng `python` của môi trường đã cài package. Chỉ chạy khi có dữ liệu hợp lệ và quyền dùng dataset. Đường dẫn là ví dụ tương đối; chọn **một** lệnh chuẩn bị dataset cho mỗi thí nghiệm, không ghi đè bộ đang thu bài.
+Các lệnh dùng `python` của môi trường đã cài package. Chỉ chạy khi có dữ liệu hợp lệ và quyền sử dụng dataset. Chọn **một** lệnh chuẩn bị dataset (`prepare` hoặc `prepare-kitti`) cho mỗi thí nghiệm và không ghi đè bộ đang thu bài:
 
 ```powershell
 python -m annotabench.cli prepare --labels inputs/bdd100k_labels_images_val.json --images artifacts/images --output artifacts/data --pilot 12 --final 48 --seed 17
@@ -47,50 +56,68 @@ python -m annotabench.cli infer --reference artifacts/data/final.reference.json 
 python -m annotabench.cli export-cvat --annotations artifacts/cloud/ai_prelabel.json --output artifacts/prelabels_cvat.zip
 python -m annotabench.cli import-cvat --reference artifacts/data/final.reference.json --exports inputs/manual_A1.json inputs/manual_A2.json inputs/manual_A3.json inputs/manual_A4.json --output artifacts/manual.json --confirm-complete
 python -m annotabench.cli import-cvat --reference artifacts/data/final.reference.json --exports inputs/assisted_A1.json inputs/assisted_A2.json inputs/assisted_A3.json inputs/assisted_A4.json --output artifacts/ai_assisted.json --confirm-complete
-python -m annotabench.cli evaluate --reference artifacts/data/final.reference.json --manual artifacts/manual.json --ai-prelabel artifacts/cloud/ai_prelabel.json --ai-assisted artifacts/ai_assisted.json --config configs/benchmark.json --timings artifacts/timings.csv --inference-metadata artifacts/cloud/ai_prelabel.json.metadata.json --output artifacts/runs
 python -m annotabench.cli evaluate-prelabel --reference artifacts/data/final.reference.json --ai-prelabel artifacts/cloud/ai_prelabel.json --config configs/benchmark.json --inference-metadata artifacts/cloud/ai_prelabel.json.metadata.json --output artifacts/prelabel-evaluation.json --seed-conf 0.25
+python -m annotabench.cli evaluate --reference artifacts/data/final.reference.json --manual artifacts/manual.json --ai-prelabel artifacts/cloud/ai_prelabel.json --ai-assisted artifacts/ai_assisted.json --config configs/benchmark.json --timings artifacts/timings.csv --inference-metadata artifacts/cloud/ai_prelabel.json.metadata.json --output artifacts/runs
+python -m annotabench.cli downstream-export --train inputs/train.json --val inputs/val.json --images artifacts/images --output artifacts/downstream/export
+python -m annotabench.cli downstream-train --manual inputs/manual.train.json --ai-prelabel inputs/ai.train.json --ai-assisted inputs/assisted.train.json --val inputs/val.json --images artifacts/images --output artifacts/downstream/benchmark --weights inputs/yolo26n.pt --epochs 40 --imgsz 640 --seeds 17,23,31 --device cpu
 ```
 
-BDD100K `prepare` đọc JSON danh sách record `name`/`labels`/`category`/`box2d`, chuẩn hóa `person` thành `pedestrian`, loại hộp `crowd`/`iscrowd` và ghi số hộp loại trong metadata. Kiểm tra taxonomy và bản nhãn đã tải trước khi khóa. Với KITTI, ảnh vẫn ở thư mục `--images`; dùng cùng thư mục đó khi inference, không mặc định đã sao chép sang `artifacts/images`.
-
-KITTI `prepare-kitti` hỗ trợ `--van-policy exclude|car|truck` (mặc định `exclude`). KITTI không có lớp `bus` gốc; `Tram` bị loại, không ánh xạ sang `bus`. `DontCare` chỉ được đếm, chưa có ignore-region trong evaluator, nên dự đoán ở đó có thể thành FP. `--skip-dontcare-images` loại toàn bộ ảnh có vùng này. Adapter là bbox 2D, chưa kiểm chứng chuyển đổi bộ KITTI thật.
-
-`infer` cần optional dependency `.[inference]` được cài riêng trước khi dùng. `--confirm-complete` của `import-cvat` xác nhận người vận hành đã review đủ ảnh, gồm ảnh 0 bbox; không thay thế audit. Giữ export COCO gốc và không đưa reference cho annotator.
-
-Ở chế độ hai ngưỡng, đặt `inference.cvat_seed_conf` trong `configs/automation.json` trước khi khóa Final, với `conf <= cvat_seed_conf <= 1` và giá trị hữu hạn, dương. Automation giữ `ai_prelabel.json` cho AP, tạo `ai_prelabel_seed.json` cho CVAT và correction. Với CLI `evaluate`, thêm tùy chọn `--prelabel-seed artifacts/automation/final/ai_prelabel_seed.json` và đặt `cvat_seed_conf` tương ứng trong cấu hình benchmark dùng đánh giá; input phải khớp snapshot đã khóa. Bỏ tùy chọn này cho chế độ một ngưỡng.
-
-`evaluate-prelabel` xuất JSON đánh giá AI độc lập cho cả hai dataset, không cần bài người hay timing. `--seed-conf` là tùy chọn để thêm operating point của seed. Kết quả AI không được tính là công người hoặc thay thế benchmark ba workflow. AP chỉ mô tả tập hộp đã xuất ở ngưỡng inference; đọc F1 cùng precision/recall và giới hạn dataset.
+- **Chuẩn bị BDD100K (`prepare`):** Đọc JSON record `name`/`labels`/`category`/`box2d`, hợp nhất về 5 lớp chuẩn (`person` → `pedestrian`, `truck`/`bus`/`train` → `heavy_vehicle`, `bicycle`/`motorcycle`/`rider`/`motor` → `two_wheeler`), loại hộp `crowd`/`iscrowd` và phân tầng 4 stratum.
+- **Chuẩn bị KITTI 2D (`prepare-kitti`):** Hỗ trợ `--van-policy exclude|car|heavy_vehicle` (mặc định `exclude`). KITTI không có `traffic_light`; `Tram`, `Person_sitting`, `Misc` bị loại; vùng `DontCare` chỉ được đếm (hoặc loại cả ảnh nếu bật `--skip-dontcare-images`).
+- **Suy luận & Trọng số (`infer`, `downstream-train`):** Cần cài thêm dependency tùy chọn `.[inference]`. Cấu hình [`configs/automation.json`](configs/automation.json) và notebook cloud mặc định `yolo11n.pt`; runner `downstream-train` mặc định `yolo26n.pt` (có thể chọn `yolo26s.pt`). Runner downstream kiểm tra không trùng filename/SHA-256 giữa train và val; nhóm vẫn cần tách dữ liệu theo scene và kiểm tra nguồn checkpoint.
+- **Hai ngưỡng & Đánh giá (`evaluate`, `evaluate-prelabel`):** Khi bật hai ngưỡng, cấu hình `inference.cvat_seed_conf` trong `configs/automation.json` trước khi khóa Final (`conf <= cvat_seed_conf <= 1`), truyền `--prelabel-seed` vào `evaluate`. `evaluate-prelabel` chỉ chấm AI độc lập, không thay thế benchmark ba workflow.
 
 ## Vận hành nhóm 5 người & Công cụ hậu kiểm
 
-Thực hiện sau khi người phụ trách cho phép các thao tác tài khoản, CVAT và script vận hành:
+Thực hiện sau khi người phụ trách cho phép thao tác tài khoản, CVAT và script vận hành:
 
-1. `tools/provision_team.py` tạo tài khoản riêng A1–A4, gán task/job, đăng ký tài khoản quản lý hiện có ở vai A5; giữ credential cục bộ, không đưa vào gói bàn giao.
-2. `tools/start_private_access.ps1` phục vụ portal và `cvat_gateway.py` qua Tailscale Serve; `tools/start_workflow.ps1` khởi động portal/watcher Pilot và Final. Đăng nhập, nhận đúng `block_order`, dùng Timer và review mọi ảnh theo [quickstart](docs/annotator-quickstart.md).
-3. A5 kiểm tra `/reference.html`, ghi audit đúng revision. `tools/revise_reference.py` đăng ký sửa nhãn cùng manifest/taxonomy, giữ bài người và yêu cầu audit mới; không tự ký thay A5. Sau pilot, khóa Final rồi thu bài và timing thật.
-4. `tools/analyze_pilot.py` phân tích ngưỡng từ snapshot Pilot, không chạy lại inference hoặc sửa nhãn; `tools/build_evidence.py` tạo ledger hash/checklist và bảng kết quả từ run có sẵn, giữ thiếu dữ liệu là N/A.
-5. `tools/build_delivery.py` đóng gói theo allowlist, quét bí mật trước khi tạo ZIP và sinh `SHA256SUMS.json` mới. Không tự lấy dataset, credential hoặc toàn bộ `artifacts/`. Thêm `--include-file START_HERE.txt` để đưa điểm vào nhanh vào gói (file này chưa có trong allowlist mặc định):
+1. `tools/provision_team.py`: tạo tài khoản riêng A1–A4, gán task/job và đăng ký tài khoản quản lý ở vai A5; giữ credential cục bộ, không đưa vào gói bàn giao.
+2. `tools/start_private_access.ps1` và `tools/start_workflow.ps1`: chạy portal, `cvat_gateway.py` (qua Tailscale Serve) và watcher Pilot/Final. Annotator tác nghiệp theo [`docs/annotator-quickstart.md`](docs/annotator-quickstart.md) (thời gian được tự động đồng bộ từ CVAT ClickHouse, không cần bật timer thủ công); A5 có thể bấm **Đồng bộ log ClickHouse (A5)** trên `/workflow.html` hoặc để `--step all` / `--step telemetry` cập nhật `timings.csv` từ các block đã `completed`.
+3. A5 dùng liên kết **Ground truth Pilot/Final** trên Workflow để tải/cập nhật COCO JSON và soi nhãn, rồi xác nhận audit đúng revision. Công cụ `tools/revise_reference.py` vẫn hỗ trợ revision ngoại tuyến. **Phân quyền** cho phép quản lý allowlist Portal bằng username/ID CVAT.
+4. `tools/analyze_pilot.py`: quét ngưỡng trên snapshot Pilot (mặc định chặn Final); `tools/build_evidence.py`: lập sổ bằng chứng/hash và bảng kết quả từ `result.json` có sẵn.
+5. `tools/build_delivery.py`: đóng gói ZIP theo allowlist, quét bí mật fail-closed và sinh `SHA256SUMS.json` mới:
 
 ```powershell
 python tools/build_delivery.py --workspace . --output delivery.zip --include-file START_HERE.txt
 ```
 
-File thêm tường minh cũng phải vượt kiểm tra tên/nội dung; gói đặt file đó tại `delivery_reports/START_HERE.txt`. Xem quy trình, cờ công cụ và bằng chứng ở [docs/automation.md](docs/automation.md).
+Xem chi tiết toàn bộ quy trình và cờ công cụ tại [`docs/automation.md`](docs/automation.md).
 
-## Docker, Giấy phép & Tài liệu quan trọng
+## Bộ tài liệu & báo cáo bàn giao (`deliverables/`)
 
-[Dockerfile](Dockerfile) dùng Python 3.12, user không đặc quyền và healthcheck; [compose.yaml](compose.yaml) bind portal về loopback, mount artifact để ghi timing/audit/lock. `docker compose up --build` là cách triển khai sau khi chuẩn bị artifact và quyền truy cập; chưa chạy build container thực tế. Demo an toàn dùng lệnh `tools/serve.py --demo` ở trên.
+Thư mục [`deliverables/`](deliverables/README.md) lưu giữ bộ tài liệu bàn giao chính thức của dự án (tách riêng với mã nguồn):
 
-[LICENSE](LICENSE) là MIT cho mã dự án. Optional Ultralytics có điều khoản AGPL-3.0; dataset BDD100K/KITTI và checkpoint có giấy phép riêng cần đối chiếu trước khi dùng/phân phối.
+- [`deliverables/M49_Tai_Lieu_Ki_Thuat.docx`](deliverables/M49_Tai_Lieu_Ki_Thuat.docx): Tài liệu tổng hợp kiến trúc, thiết kế thí nghiệm, giao thức đánh giá và hướng dẫn kỹ thuật.
+- [`deliverables/M49_Huong_Dan_Pilot_Den_Khoa_Final_StepByStep.docx`](deliverables/M49_Huong_Dan_Pilot_Den_Khoa_Final_StepByStep.docx): Hướng dẫn vận hành từng bước từ Pilot đến khóa Final.
+- [`deliverables/M49_Presentation.pptx`](deliverables/M49_Presentation.pptx): Slide thuyết trình dự án.
+- [`deliverables/reports/`](deliverables/README.md): Báo cáo tổng hợp phân công A1–A4 ([`SUMMARY_A1_A4_Phan_Cong.md`](deliverables/reports/SUMMARY_A1_A4_Phan_Cong.md)) và đánh giá AI-only đa tình huống ([`CROSS_SCENARIO_SUMMARY.md`](deliverables/reports/CROSS_SCENARIO_SUMMARY.md), [`cross_scenario_summary.json`](deliverables/reports/cross_scenario_summary.json)).
 
-- [docs/annotator-quickstart.md](docs/annotator-quickstart.md): AG-02, thao tác annotator.
-- [docs/annotation-guide.md](docs/annotation-guide.md): taxonomy và quy tắc hộp.
-- [docs/protocol.md](docs/protocol.md): thiết kế và công thức benchmark.
-- [docs/automation.md](docs/automation.md): vận hành và công cụ hậu kiểm.
-- [docs/validation.md](docs/validation.md): kiểm chứng mới và lịch sử bàn giao.
-- [docs/acceptance.md](docs/acceptance.md): checklist ban đầu; đối chiếu cập nhật ở validation.
-- [docs/references.md](docs/references.md): nguồn chính thức.
-- [docs/PROJECT_STRUCTURE_BE_FE.md](docs/PROJECT_STRUCTURE_BE_FE.md): bản đồ thư mục Backend/Frontend/yêu cầu bài và hướng dẫn vị trí cần sửa.
-- [docs/LICENSE_VI.md](docs/LICENSE_VI.md): bản dịch tiếng Việt tham khảo cho giấy phép MIT & điều khoản bên thứ ba.
+## Docker, Giấy phép & Danh mục tài liệu
 
-Các lựa chọn buildless/run JSON thay React/Recharts/SQLite là quyết định kỹ thuật, không phải số liệu thực nghiệm.
+- **Container:** [`Dockerfile`](Dockerfile) dùng Python 3.12-slim, user không đặc quyền `annotabench` và healthcheck `/health`; [`compose.yaml`](compose.yaml) bind portal về `127.0.0.1:8000` và mount `./artifacts`, `./configs:ro`, `./docs:ro`. Chưa chạy `docker build` thực tế trong phiên bàn giao.
+- **Giấy phép:** [`LICENSE`](LICENSE) là MIT cho mã dự án (bản dịch tham khảo ở [`docs/LICENSE_VI.md`](docs/LICENSE_VI.md)). Optional `ultralytics` (`[inference]`) tuân theo AGPL-3.0; dataset `BDD100K`/`KITTI` và trọng số model giữ điều khoản riêng.
+
+| Tài liệu | Nội dung chính |
+| --- | --- |
+| [`START_HERE.txt`](START_HERE.txt) | Điểm vào nhanh, lệnh chạy `--demo` / `--local-review`, kiểm thử và tổng quan tài liệu |
+| [`nuclio-yolo-coco-bdd5/README.md`](nuclio-yolo-coco-bdd5/README.md) | Hàm Nuclio prelabel 5 lớp COCO → BDD5 cho CVAT và xác thực SHA-256 checkpoint |
+| [`deliverables/README.md`](deliverables/README.md) | Danh mục tài liệu bàn giao Word, PPTX và các báo cáo tổng hợp |
+| [`docs/annotator-quickstart.md`](docs/annotator-quickstart.md) | Hướng dẫn tác nghiệp nhanh AG-02 cho A1–A4 và checklist vận hành cho A5 |
+| [`docs/annotation-guide.md`](docs/annotation-guide.md) | Quy ước 5 lớp chuẩn, 4 stratum và quy tắc vẽ/kiểm tra bounding box |
+| [`docs/protocol.md`](docs/protocol.md) | Thiết kế thí nghiệm, công thức matching/AP/correction/Anchoring Bias/IAA/chi phí & downstream |
+| [`docs/automation.md`](docs/automation.md) | Vận hành CVAT, RBAC, ClickHouse telemetry, khóa Final và công cụ hậu kiểm |
+| [`docs/validation.md`](docs/validation.md) | Nhật ký kiểm chứng tự động (503 passed), chuyển đổi dữ liệu 200 ảnh từ `main` và các phần chưa kiểm chứng |
+| [`docs/acceptance.md`](docs/acceptance.md) | Checklist nghiệm thu tổng thể và trạng thái bàn giao |
+| [`docs/PROJECT_STRUCTURE_BE_FE.md`](docs/PROJECT_STRUCTURE_BE_FE.md) | Bản đồ cấu trúc Backend, Frontend buildless và điểm cần sửa |
+| [`docs/references.md`](docs/references.md) | Nguồn tài liệu chính thức (paper, toolkit, COCOeval, CVAT/Nuclio, Ultralytics, FastAPI) |
+| [`docs/LICENSE_VI.md`](docs/LICENSE_VI.md) | Bản dịch tiếng Việt tham khảo cho `LICENSE` và điều khoản bên thứ ba |
+
+## Ground truth và phân quyền trên Portal
+
+Đăng nhập bằng tài khoản A5, mở **Quy trình CVAT** rồi chọn **Ground truth Pilot** hoặc **Ground truth Final**. Chọn tệp COCO JSON, nhập nguồn/lý do cập nhật và bấm **Lưu ground truth**; máy chủ giới hạn toàn bộ yêu cầu ở 20 MiB, gồm nhãn và ghi chú. JSON cần có `images`, `categories`, `annotations`; category ID 1–5 lần lượt là `car`, `heavy_vehicle`, `pedestrian`, `two_wheeler`, `traffic_light`. Bbox dùng `[x, y, width, height]`, nằm trong ảnh. Ảnh gốc phải có sẵn trong thư mục `ANNOTABENCH_IMAGES`; form chỉ tải nhãn JSON.
+
+Bản đầu được lưu tại `artifacts/data/{split}.reference.json`. Khi cập nhật, ảnh/metadata/taxonomy phải giữ nguyên; bản cũ và lịch sử được lưu theo hash trong `artifacts/automation/{split}/references/`. Tải lên không thay cho human audit: soi nhãn rồi xác nhận ở Workflow. Form từ chối thay đổi sau khi split đã `evaluated`, hoặc Pilot đã khóa Final, và từ chối ghi đè nếu phiên bản đã đổi từ lúc mở trang.
+
+Trong **Phân quyền**, A5 thêm/sửa/gỡ tài khoản bằng username và ID CVAT đã có, chọn A1–A5 rồi lưu. Mỗi vai trò A1–A4 gắn với đúng một tài khoản; có thể có nhiều A5. A1–A4 chỉ xem block của vai trò được giao; A5 được xem benchmark, ground truth, audit và đồng bộ telemetry. Quyền được kiểm tra ở API; thay đổi/gỡ quyền thu hồi phiên cũ, kể cả khi sau đó đổi về vai trò ban đầu. Người đang thao tác phải giữ quyền A5 của mình. Trang này quản lý allowlist Portal (`ANNOTABENCH_ACCESS`), không tạo tài khoản hoặc nâng quyền CVAT; A1–A4 vẫn cần nhóm `worker` trên CVAT.
+
+Xuất downstream kiểm tra cả hash nội dung ảnh thực tế giữa train/validation, từ chối ảnh trùng tên hoặc trùng tên nhãn sau khi bỏ phần mở rộng, và yêu cầu thư mục dataset đầu ra mới để tránh trộn dữ liệu với lượt trước. Script gộp CSV timing cũ đã bỏ; `timings.csv` được đồng bộ từ telemetry CVAT.

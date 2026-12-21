@@ -1,7 +1,7 @@
 # Chạy bước automation theo split và trả nguyên mã thoát Python.
 param(
     [ValidateSet('pilot', 'final')][string]$Split = 'pilot',
-    [ValidateSet('plan', 'infer', 'sync', 'collect', 'evaluate', 'all')][string]$Step = 'all'
+    [ValidateSet('plan', 'infer', 'sync', 'collect', 'telemetry', 'evaluate', 'all')][string]$Step = 'all'
 )
 # Dừng khi lỗi và chuyển về gốc dự án để đường dẫn tương đối nhất quán.
 $ErrorActionPreference = 'Stop'

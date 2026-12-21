@@ -1,12 +1,14 @@
 <!doctype html>
 <!-- Màn hình đăng nhập: form tài khoản/mật khẩu và vùng trạng thái lỗi; login.js xử lý gửi form. -->
-<html lang="vi">
+<html lang="vi"><head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>M49 · Đăng nhập</title>
-  <link rel="stylesheet" href="/style.css" />
-  <main>
-    <section class="intro">
+  <link rel="preconnect" href="https://fonts.googleapis.com" /><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin /><link href="https://fonts.googleapis.com/css2?family=Familjen+Grotesk:wght@500;600&family=IBM+Plex+Sans:wght@400;500&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="/style.css" />
+</head><body>
+  <header class="topbar"><div class="topbar-inner"><a class="brand" href="/workflow.html">AnnotaBench<span>M49 · HUMAN + AI</span></a><nav><a class="key" href="/workflow.html">Quy trình CVAT</a></nav></div></header><main>
+    <section class="cut-panel panel-pad intro">
       <h1>Đăng nhập M49</h1>
       <p>
         Dùng tài khoản CVAT riêng được cấp cho bạn. Portal chỉ hiển thị các
@@ -15,7 +17,7 @@
       <form id="login">
         <label>
           Tài khoản
-          <input
+          <input class="cut-input"
             id="username"
             autocomplete="username"
             required
@@ -24,7 +26,7 @@
         </label>
         <label>
           Mật khẩu
-          <input
+          <input class="cut-input"
             id="password"
             type="password"
             autocomplete="current-password"
@@ -32,10 +34,10 @@
             maxlength="256"
           />
         </label>
-        <button type="submit">Đăng nhập</button>
+        <button class="key key--primary" type="submit">Đăng nhập</button>
       </form>
       <p id="status" role="status"></p>
     </section>
   </main>
   <script src="/login.js"></script>
-</html>
+</body></html>

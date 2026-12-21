@@ -52,8 +52,8 @@ def test_mapping_manifest_and_deterministic_disjoint_splits(tmp_path):
     for split, data in first.items():
         validate(data)
         assert data["categories"] == [dict(id=i, name=n) for i, n in enumerate(CLASSES, 1)]
-        assert {a["category_id"] for a in data["annotations"]} == {1, 2, 4}
-        assert [a["id"] for a in data["annotations"]] == list(range(1, 10))
+        assert {a["category_id"] for a in data["annotations"]} == {1, 2, 3, 4}
+        assert [a["id"] for a in data["annotations"]] == list(range(1, len(data["annotations"]) + 1))
         assert [im["id"] for im in data["images"]] == [1, 2, 3]
         for image in data["images"]:
             assert (image["width"], image["height"]) == (20, 16)
@@ -65,15 +65,15 @@ def test_mapping_manifest_and_deterministic_disjoint_splits(tmp_path):
         info = data["info"]
         assert (info["dataset"], info["split"], info["seed"], info["status"]) == (
             "KITTI", split, 19, "reference_requires_audit")
-        assert info["unsupported_classes"] == ["bus"]
+        assert info["unsupported_classes"] == ["traffic_light"]
         assert info["conversion_stats"]["excluded_labels"] == {
-            "Cyclist": 3, "Person_sitting": 3, "Tram": 3, "Misc": 3}
-        assert "bus" in " ".join(info["limitations"])
+            "Person_sitting": 3, "Tram": 3, "Misc": 3}
+        assert "traffic_light" in " ".join(info["limitations"])
         assert "iscrowd" in " ".join(info["limitations"])
 
 
 # Chính sách Van và DontCare phải tường minh trước bước lấy mẫu.
-@pytest.mark.parametrize("policy,category", [("exclude", None), ("car", 1), ("truck", 2)])
+@pytest.mark.parametrize("policy,category", [("exclude", None), ("car", 1), ("heavy_vehicle", 2)])
 def test_explicit_van_policies(tmp_path, policy, category):
     sample(tmp_path, lines=[label("Van")])
     data = convert(tmp_path, van_policy=policy)["pilot"]
@@ -83,7 +83,7 @@ def test_explicit_van_policies(tmp_path, policy, category):
     assert data["info"]["conversion_stats"]["excluded_labels"] == ({"Van": 1} if category is None else {})
 
 
-@pytest.mark.parametrize("kwargs", [dict(van_policy="bus"), dict(pilot_count=-1),
+@pytest.mark.parametrize("kwargs", [dict(van_policy="truck"), dict(pilot_count=-1),
     dict(final_count=-1), dict(pilot_count=0, final_count=0)])
 def test_invalid_arguments(tmp_path, kwargs):
     with pytest.raises(ValueError):
@@ -169,11 +169,11 @@ def test_cli_assign_and_evaluate_end_to_end(tmp_path):
     completed = subprocess.run([sys.executable, "-m", "annotabench.cli",
         "prepare-kitti", "--labels-dir", str(tmp_path / "label_2"),
         "--images", str(tmp_path / "image_2"), "--output", str(tmp_path / "out"),
-        "--pilot", "0", "--final", "12", "--seed", "23", "--van-policy", "truck",
+        "--pilot", "0", "--final", "12", "--seed", "23", "--van-policy", "car",
         "--skip-dontcare-images"], capture_output=True, text=True)
     assert completed.returncode == 0, completed.stderr
     reference = validate(read_json(tmp_path / "out/final.reference.json"))
-    assert reference["info"]["van_policy"] == "truck"
+    assert reference["info"]["van_policy"] == "car"
     assert reference["info"]["skip_dontcare_images"] is True
     assert reference["info"]["seed"] == 23
     assignments(reference, tmp_path / "assignments.json")
@@ -185,14 +185,14 @@ def test_cli_assign_and_evaluate_end_to_end(tmp_path):
     run = evaluate_run(reference, predictions, tmp_path / "runs", config)
     result = read_json(run / "result.json")
     for metrics in result["metrics"].values():
-        assert metrics["per_class"]["bus"]["recall"] is None
+        assert metrics["per_class"]["traffic_light"]["recall"] is None
         assert metrics["coco_ap"]["ap50"] == pytest.approx(1)
-    # The existing evaluator exposes aggregate AP only. Evaluate a bus-only
+    # The existing evaluator exposes aggregate AP only. Evaluate a heavy_vehicle-only
     # projection to verify absent-class AP stays N/A without changing its API.
-    bus_reference = dict(reference, annotations=[])
-    bus_predictions = {name: dict(value, annotations=[]) for name, value in predictions.items()}
-    bus_run = evaluate_run(bus_reference, bus_predictions, tmp_path / "runs", config)
-    for metrics in read_json(bus_run / "result.json")["metrics"].values():
-        assert metrics["per_class"]["bus"]["recall"] is None
+    heavy_reference = dict(reference, annotations=[])
+    heavy_predictions = {name: dict(value, annotations=[]) for name, value in predictions.items()}
+    heavy_run = evaluate_run(heavy_reference, heavy_predictions, tmp_path / "runs", config)
+    for metrics in read_json(heavy_run / "result.json")["metrics"].values():
+        assert metrics["per_class"]["traffic_light"]["recall"] is None
         assert metrics["coco_ap"]["ap50"] is None
         assert metrics["coco_ap"]["map_50_95"] is None

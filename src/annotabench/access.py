@@ -13,18 +13,61 @@ from .data import read_json
 SESSIONS = {}
 ATTEMPTS = {}
 LOCK = threading.Lock()
+MEMBERS_LOCK = threading.Lock()
 COOKIE = "m49_session"
+ROLES = ("A1", "A2", "A3", "A4", "A5")
+
+
+def access_path():
+    return Path(os.environ.get("ANNOTABENCH_ACCESS", "artifacts/automation/access.json"))
+
+
+def validate_members(users):
+    if not isinstance(users, dict):
+        raise ValueError("users must be an object")
+    ids, worker_roles = set(), set()
+    for username, member in users.items():
+        if not isinstance(username, str) or not username.strip() or username != username.strip() or len(username) > 150:
+            raise ValueError("Invalid CVAT username")
+        if not isinstance(member, dict) or set(member) != {"id", "role"}:
+            raise ValueError("Each member requires only id and role")
+        uid = member["id"]
+        if type(uid) is not int or uid <= 0 or uid in ids or member["role"] not in ROLES:
+            raise ValueError("Require unique positive CVAT IDs and roles A1–A5")
+        ids.add(uid)
+        if member["role"] != "A5":
+            if member["role"] in worker_roles:
+                raise ValueError("Each annotator role A1–A4 must map to a single CVAT account")
+            worker_roles.add(member["role"])
+    return users
+
+
+def save_members(users, actor):
+    """Persist a reviewed allowlist and permanently revoke changed sessions."""
+    validate_members(users)
+    if users.get(actor["username"]) != {"id": actor["id"], "role": "A5"}:
+        raise ValueError("You must retain your own A5 membership")
+    from .automation import atomic_json
+    existing = read_json(access_path())
+    atomic_json(access_path(), dict(existing, users=users))
+    with LOCK:
+        for key, session in list(SESSIONS.items()):
+            expected = dict(id=session["id"], role=session["role"])
+            if users.get(session["username"]) != expected:
+                del SESSIONS[key]
 
 
 # Đọc allowlist tài khoản/vai trò; thiếu cấu hình thì không có thành viên.
 def members():
-    path = Path(os.environ.get("ANNOTABENCH_ACCESS", "artifacts/automation/access.json"))
-    return read_json(path)["users"] if path.is_file() else {}
+    try:
+        return validate_members(read_json(access_path())["users"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
 
 
 # Phân biệt chưa cấu hình đăng ký với danh sách thành viên rỗng.
 def enrollment_configured():
-    return Path(os.environ.get("ANNOTABENCH_ACCESS", "artifacts/automation/access.json")).is_file()
+    return access_path().is_file()
 
 
 # Xác thực trực tiếp với CVAT rồi đối chiếu danh tính đã đăng ký.
@@ -47,8 +90,12 @@ def login(username, password, address):
         token = client.request("POST", "/api/auth/login", dict(username=username, password=password))["key"]
         client.headers["Authorization"] = "Token " + token
         user = client.request("GET", "/api/users/self")
-    except Exception:
-        raise HTTPException(401, "Invalid credentials or CVAT unavailable") from None
+    except (OSError, KeyError, ValueError, TypeError):
+        raise HTTPException(503, "CVAT unavailable") from None
+    except RuntimeError as error:
+        if getattr(error, "status_code", 401) not in (400, 401, 403):
+            raise HTTPException(503, "CVAT unavailable") from None
+        raise HTTPException(401, "Invalid credentials or account not enrolled") from None
     if user["id"] != allowed["id"] or user["username"] != username:
         raise HTTPException(401, "Account identity does not match enrollment")
     # A1–A4 phải chỉ có nhóm worker, không có quyền staff/superuser để tránh lộ reference.

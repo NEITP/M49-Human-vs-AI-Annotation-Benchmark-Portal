@@ -1,0 +1,66 @@
+metadata:
+  name: yolo-coco-bdd5
+  namespace: cvat
+  annotations:
+    name: YOLO COCO to BDD5
+    type: detector
+    framework: pytorch
+    spec: |
+      [
+        {"id": 0, "name": "car", "type": "rectangle"},
+        {"id": 1, "name": "heavy_vehicle", "type": "rectangle"},
+        {"id": 2, "name": "pedestrian", "type": "rectangle"},
+        {"id": 3, "name": "two_wheeler", "type": "rectangle"},
+        {"id": 4, "name": "traffic_light", "type": "rectangle"}
+      ]
+spec:
+  description: COCO pretrained YOLO detector mapped to BDD5 classes
+  runtime: "python:3.11"
+  handler: main:handler
+  eventTimeout: 30s
+  build:
+    image: yolo-coco-bdd5
+    baseImage: ultralytics/ultralytics:8.3.203-cpu@sha256:cd4c7c2f41e39da27c0f100a214a3b10691b665157347fe66dbf4b0df7713178
+    directives:
+      preCopy:
+        - kind: RUN
+          value: >-
+            mkdir -p /opt/models &&
+            python -c "import urllib.request; urllib.request.urlretrieve('https://github.com/ultralytics/assets/releases/download/v8.3.0/yolo11n.pt', '/opt/models/yolo11n.pt')" &&
+            echo "0ebbc80d4a7680d14987a577cd21342b65ecfd94632bd9a8da63ae6417644ee1  /opt/models/yolo11n.pt" | sha256sum -c -
+  triggers:
+    myHttpTrigger:
+      kind: http
+      maxWorkers: 1
+      attributes:
+        maxRequestBodySize: 33554432
+  env:
+    - name: YOLO_WEIGHTS
+      value: /opt/models/yolo11n.pt
+    - name: YOLO_WEIGHTS_SHA256
+      value: "0ebbc80d4a7680d14987a577cd21342b65ecfd94632bd9a8da63ae6417644ee1"
+    - name: TORCH_THREADS
+      value: "4"
+    - name: OMP_NUM_THREADS
+      value: "4"
+    - name: YOLO_DEVICE
+      value: cpu
+  resources:
+    limits:
+      memory: 4Gi
+  labels:
+    - name: car
+      id: 0
+      type: rectangle
+    - name: heavy_vehicle
+      id: 1
+      type: rectangle
+    - name: pedestrian
+      id: 2
+      type: rectangle
+    - name: two_wheeler
+      id: 3
+      type: rectangle
+    - name: traffic_light
+      id: 4
+      type: rectangle

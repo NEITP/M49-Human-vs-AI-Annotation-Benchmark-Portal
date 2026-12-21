@@ -15,11 +15,16 @@ if (Test-Path -LiteralPath (Join-Path $logs 'private-access.json')) {
 }
 # Thử health trước; chỉ khởi động portal khi cổng chưa bị dịch vụ khác chiếm.
 $portalReady = $false
+$health = $null
 try {
     $health = Invoke-RestMethod -Uri "http://127.0.0.1:$Port/health" -TimeoutSec 3
-    if ($health.status -ne 'ok') { throw 'Unexpected health response' }
-    $portalReady = $true
 } catch {}
+if ($null -ne $health -and $health.status -eq 'ok') {
+    if ($health.demo_mode -or $health.local_review_mode) {
+        throw "Port $Port serves a read-only preview. Choose another -Port for the signed-in workflow."
+    }
+    $portalReady = $true
+}
 if (-not $portalReady) {
     if (Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue) {
         throw "Port $Port is used by another service; choose a different -Port."

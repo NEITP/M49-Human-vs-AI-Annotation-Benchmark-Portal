@@ -14,6 +14,7 @@ if ($hostname -notmatch '^[a-zA-Z0-9.-]+\.ts\.net$') { throw 'Unexpected tailnet
 $env:ANNOTABENCH_CVAT_PUBLIC = "https://${hostname}:8443"
 # Lưu cấu hình origin tại vùng vận hành cục bộ.
 $logs = Join-Path $root 'artifacts/automation'
+New-Item -ItemType Directory -Force -Path $logs | Out-Null
 @{cvat_public_origin=$env:ANNOTABENCH_CVAT_PUBLIC} | ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $logs 'private-access.json')
 # Kiểm tra tiến trình giữ cổng; chỉ tái sử dụng đúng module và cấu hình proxy tương thích.
 foreach ($service in @(@{Name='portal';Module='annotabench.api:app';Port=8000},@{Name='cvat-gateway';Module='annotabench.cvat_gateway:app';Port=18080})) {

@@ -1,57 +1,71 @@
-# Protocol đề xuất v0.1
+# Protocol đề xuất v0.2 — Phương pháp benchmark M49
 
-## Căn cứ đề tài và quyết định kỹ thuật
+## 1. Căn cứ đề tài và quyết định kỹ thuật
 
-Nguồn yêu cầu là PROJECT_CONTEXT.md, tóm tắt CSV ngày 26/11/2026. Chưa có CSV gốc để đối chiếu. Yêu cầu được ghi gồm ba workflow trên cùng benchmark, BDD100K/KITTI, portal quality/speed/correction rate và IoU/mAP/time/cost. Việc chọn một dataset BDD100K cần xác nhận theo cách hiểu của giảng viên. Stack chưa được đề tài quy định.
+Bài toán M49 yêu cầu thiết kế và kiểm chứng định lượng **3 quy trình gán nhãn** (`manual`, `ai_prelabel`, `ai_assisted`) trên dữ liệu giao thông đô thị (`BDD100K` và adapter `KITTI 2D`), đo đồng thời **chất lượng** (`Precision`, `Recall`, `F1@0.50`, `Matched IoU`, `COCO mAP@[.50:.95]`), **công sức sửa nhãn**, **thời gian** và **chi phí**.
 
-Thiết kế MVP dùng BDD100K detection, bốn lớp car/truck/bus/pedestrian, YOLO11n pretrained, CVAT và portal FastAPI. Inference chạy Colab hoặc Kaggle. Máy cá nhân CPU chạy phần còn lại. Chọn YOLO11n như một baseline cụ thể dễ chạy, hiệu quả của checkpoint cần được đo. Giao diện buildless và kho run JSON giúp giảm phụ thuộc triển khai cho nhóm. Model, thresholds và cỡ mẫu đều cần khóa sau pilot.
+Thiết kế hệ thống chuẩn hóa trên **5 lớp thống nhất** (`car`, `heavy_vehicle`, `pedestrian`, `two_wheeler`, `traffic_light`) và **4 tầng dữ liệu** (`day_clear`, `night_clear`, `adverse_weather`, `dense_occluded`). Ngăn xếp kỹ thuật gồm **CVAT** (kèm handler Nuclio [`nuclio-yolo-coco-bdd5`](../nuclio-yolo-coco-bdd5/)), **Portal FastAPI** giao diện buildless (**Hallmark Cobalt / Dusk**) và kho run JSON theo SHA-256. Inference có thể chạy trên CPU cục bộ hoặc GPU cloud qua [`notebooks/Inference_Colab_Kaggle.ipynb`](../notebooks/Inference_Colab_Kaggle.ipynb); cấu hình mặc định trong `configs/automation.json` dùng `yolo11n.pt`, còn runner downstream mặc định `yolo26n.pt` (có thể chọn `yolo26s.pt`, mọi model và threshold đều phải khóa trước Final).
 
-## Câu hỏi nghiên cứu
+## 2. Câu hỏi nghiên cứu
 
-Đo sự khác biệt F1, matched IoU, AP, công sức và chi phí của manual, AI-prelabel và AI-assisted trên cùng tập ảnh. Kiểm tra dạng lỗi nào cần con người sửa nhiều và trợ giúp AI có thay đổi chất lượng/thời gian trong mẫu đã chọn hay không. Giữ mọi kết luận trong phạm vi dữ liệu và annotator đã quan sát.
+1. Sự khác biệt về `Precision`, `Recall`, `F1@0.50`, `Matched IoU`, `COCO AP`, thời gian chủ động và chi phí giữa `manual`, `ai_prelabel` và `ai_assisted` trên cùng tập ảnh và từng tầng điều kiện (`day_clear`, `night_clear`, `adverse_weather`, `dense_occluded`) là bao nhiêu?
+2. Trong quy trình `ai_assisted`, con người thực hiện 5 nhóm thao tác ròng (`accepted`, `resized`, `relabeled`, `deleted`, `added`) theo phân bố nào, và có hiện tượng **neo lệch biên (Anchoring Bias)** khi chỉnh sửa trên hộp AI so với vẽ tay hay không?
+3. Chất lượng bộ nhãn đầu ra của 3 quy trình khi huấn luyện downstream detector (`YOLO26n/s`) trên tập validation độc lập khác nhau như thế nào?
 
-## Lấy mẫu và phân công
+Mọi kết luận chỉ được phát biểu trong phạm vi dữ liệu, checkpoint và nhóm annotator đã quan sát; không suy từ kiểm thử kỹ thuật hay fixture tổng hợp sang hiệu năng người thật.
 
-Kế hoạch gồm 12 ảnh pilot và 48 ảnh final. prepare lấy mẫu có seed và luân phiên nhóm timeofday từ các file ảnh thực có trên máy. Đây là phân bố lấy mẫu chủ đích. Ghi lại số ảnh và instance theo nhóm, cùng tỷ lệ này so với tập nguồn. Kiểm tra nhóm cảnh/video để tách pilot/final, gán scene_id cho ảnh liên quan. Một ảnh đại diện mỗi video giúp hạn chế phụ thuộc. Script chuẩn bị chưa tự nhận diện video trùng khi metadata thiếu.
+## 3. Lấy mẫu và phân công đối trọng
 
-Bốn annotator A1–A4 và một người quản lý tham chiếu A5. Chia 48 ảnh vào 12 cặp có thứ tự (manual_annotator, assisted_annotator), mỗi cặp 4 ảnh. Mỗi người làm 12 manual và 12 assisted, mỗi ảnh xuất hiện một lần với mỗi người. Hai người gán cùng một ảnh dùng workflow khác nhau. A1/A3 bắt đầu manual, A2/A4 bắt đầu assisted. Cần xáo trộn thứ tự trong block và kiểm tra cân bằng điều kiện, mật độ nhãn cùng số lượng instance giữa người trước khi khóa assignment.
+- **Lấy mẫu:** Kế hoạch mặc định gồm **12 ảnh Pilot** và **48 ảnh Final** (`prepare` lấy mẫu có seed và luân phiên qua các stratum hiện có từ nguồn ảnh thật). Cần ghi nhận số ảnh, số instance theo từng lớp/stratum và kiểm tra tách `scene_id`/video giữa Pilot và Final (khi metadata thiếu, cần gán `scene_id` thủ công trước khi khóa).
+- **Phân công (`assignments`):** Bốn annotator `A1–A4` và một người quản lý tham chiếu `A5`. 48 ảnh được chia vào **12 cặp có thứ tự** `(manual_annotator, assisted_annotator)`, mỗi cặp 4 ảnh (`len(images) % 12 == 0`). Mỗi người thực hiện 12 ảnh `manual` và 12 ảnh `ai_assisted`, mỗi ảnh chỉ gặp một lần với từng người, và hai người gán cùng một ảnh ở hai quy trình khác nhau.
+- **Thứ tự đối trọng (`block_order`):** `A1`/`A3` thực hiện `manual → ai_assisted`; `A2`/`A4` thực hiện `ai_assisted → manual` để giảm sai lệch do học quen tay.
+- **Pilot vs Final:** Pilot dùng để thống nhất taxonomy/quy tắc visible-amodal, kiểm tra đồng bộ ClickHouse telemetry CVAT, đối chiếu ngưỡng `cvat_seed_conf` qua `analyze_pilot.py` và rà quy trình. Sau khi khóa Final (`final-lock.json`), không đổi model, ngưỡng, phân công hoặc manifest ảnh.
 
-Pilot dùng ảnh riêng để tập thao tác, kiểm tra ánh xạ person/pedestrian, đo tải công việc, kiểm tra timer và import/export. Có thể điều chỉnh ngưỡng ở pilot. Sau khóa final, chỉ sửa lỗi phần mềm có ghi nhận, chạy lại toàn bộ evaluator nếu thay đổi logic. Nếu giảm mẫu, giảm theo block cân bằng trước khi final bắt đầu.
+## 4. Nhãn tham chiếu và tránh rò rỉ
 
-## Nhãn tham chiếu và tránh rò rỉ
+- Dùng nhãn nguồn đã chuẩn hóa làm điểm khởi đầu; `A5` kiểm tra trực quan qua `/reference.html`, sửa nhãn (nếu cần) qua phiên bản có lưu vết (`revise_reference.py`) và ký audit đúng SHA-256 của bản đang đánh giá.
+- `A1–A4` bị chặn hoàn toàn khỏi `/reference.html`, `/automation/reference/*` và dashboard đối chiếu trong suốt quá trình gán nhãn.
+- Không dùng tập Final để tinh chỉnh confidence, NMS IoU hay chọn checkpoint. Kiểm tra nguồn pretraining của checkpoint và ghi rõ mức độ chắc chắn về nguy cơ trùng dữ liệu nguồn (`BDD100K` / `KITTI`).
 
-Dùng nhãn BDD100K làm tham chiếu khởi đầu. A5 kiểm tra taxonomy và hộp bất hợp lệ trên toàn mẫu, audit thủ công 12 ảnh pilot và ảnh final trải đều điều kiện trong ngân sách. Ghi rõ số ảnh và instance thực sự được audit trong biên bản, mức đồng thuận và các sửa đổi. Các trường hợp mơ hồ cần thống nhất quy tắc trước khi nộp bài. Không cung cấp nhãn tham chiếu hoặc dashboard đối chiếu cho annotator trước submission lock. Nếu A5 không có chuyên môn xác minh đủ, mô tả rõ giới hạn chất lượng tham chiếu.
+## 5. Định nghĩa ba quy trình & tùy chọn hai ngưỡng
 
-Không dùng final để chọn checkpoint, confidence, NMS hoặc taxonomy. Kiểm tra nguồn checkpoint và dữ liệu huấn luyện được công bố. Ghi lại mức độ chắc chắn về việc BDD100K xuất hiện trong pretraining. Mã định danh annotator là pseudonym, chỉ tổng hợp thông tin cần cho phân tích kinh nghiệm.
+- **`manual`:** Annotator gán từ task trống hoàn toàn trên CVAT.
+- **`ai_prelabel`:** Snapshot dự đoán AI thô giữ nguyên confidence từ checkpoint/cấu hình đã khóa (không chỉnh tay).
+- **`ai_assisted`:** Annotator nhận task đã seed từ chính snapshot AI (hoặc bản lọc tại `cvat_seed_conf`), rà soát toàn bộ ảnh kể cả ảnh 0 bbox và chỉnh sửa đạt chuẩn `annotation-guide.md`.
+- **Chế độ hai ngưỡng (`conf` vs `cvat_seed_conf`):** Có thể đặt `conf` thấp (vd. `0.05`) để giữ đầy đủ hộp cho đường cong COCO AP ở `ai_prelabel`, đồng thời đặt `cvat_seed_conf` cao hơn (`conf <= cvat_seed_conf <= 1`) làm điểm vận hành seed cho CVAT (`ai_prelabel_seed.json`) và làm baseline tính correction (`ai_prelabel_operating` trong `result.json`).
 
-## Định nghĩa ba workflow
+## 6. Quality, Matching, AP & IAA
 
-manual bắt đầu từ task trống. ai_prelabel là snapshot không sửa, xuất từ cùng checkpoint và cấu hình cho toàn mẫu. ai_assisted bắt đầu từ chính snapshot đó, người rà soát toàn ảnh và sửa tới tiêu chuẩn hướng dẫn. Hai workflow AI có cùng input prelabel. Ghi confidence và NMS của snapshot, AP phụ thuộc bộ hộp sau lọc này.
+- **IoU & Matching 1–1 (`F1@0.50`):** IoU tính theo diện tích giao/hợp trên bbox `[x, y, width, height]` liên tục (không cộng 1 px). Ghép cặp 1–1 từng ảnh, cùng lớp, ngưỡng `IoU >= 0.50` bằng `scipy.optimize.linear_sum_assignment` với trọng số ưu tiên tối đa hóa số cặp `TP` trước, sau đó mới tối ưu tổng IoU. Hộp dự đoán dư hoặc trùng (duplicate) tính `FP`; hộp tham chiếu bị sót tính `FN`; nhầm lớp tạo `FP` ở lớp dự đoán và `FN` ở lớp thật.
+- **Chỉ số tổng hợp:** `Precision = TP/(TP+FP)`, `Recall = TP/(TP+FN)`, `F1 = 2TP/(2TP+FP+FN)`, `Matched IoU = tổng IoU trên TP / TP` (mẫu số bằng 0 trả `N/A`). Tổng hợp micro toàn tập, theo từng lớp (`per_class`), theo thời điểm (`by_timeofday`) và theo 4 tầng (`by_stratum`).
+- **COCO AP:** Dùng `pycocotools` (`COCOeval`, `maxDets=100`, 101 điểm recall) cho `AP50` và `mAP@[.50:.95]`. `ai_prelabel` dùng `score` của model; `manual` và `ai_assisted` gán hằng số `1.0`. Do điểm bằng nhau phụ thuộc thứ tự sắp xếp, chạy trên `tie_seeds` (mặc định `[17, 23, 31]`) để báo cáo `map_tie_sensitivity` (`min` / `max`). Không suy diễn confidence người từ IoU tham chiếu.
+- **Inter-Annotator Agreement (`inter_annotator_agreement`):** Chỉ báo cáo `status="measured"` cùng `mean_iou`, `pair_count`, `overlap_images` khi có tập `calibration_submissions` có ảnh giao nhau thực tế giữa từ 2 annotator trở lên; nếu thiết kế 1 ảnh/người hoặc chưa có calibration overlap thì ghi nhận trung thực `status="not_measured"`.
 
-## Quality và matching
+## 7. Correction ròng & Anchoring Bias Index
 
-IoU = diện tích giao / diện tích hợp, trên bbox liên tục theo pixel ảnh gốc. COCO bbox dùng [x, y, width, height]. Không cộng 1 pixel vào chiều rộng/cao. F1@0.50 ghép 1–1 trong từng ảnh, cùng lớp, ngưỡng IoU >= 0.50. Tối ưu số cặp hợp lệ trước, sau đó tối ưu tổng IoU bằng linear assignment. Một hộp dự đoán chỉ khớp một hộp tham chiếu. Duplicate trở thành FP. Nhầm lớp dẫn tới FP lớp dự đoán và FN lớp thật.
+- **Ghép 2 pha đo correction ròng (`correction()`):**
+  - *Pha 1:* Khóa 1–1 các hộp không đổi giữa baseline AI và `ai_assisted` (cùng lớp, lệch cả 4 cạnh `<= geometry_pixels`, mặc định `1.0` px, `IoU >= 0.50`).
+  - *Pha 2:* Trên phần còn lại, ghép 1–1 không ràng buộc lớp với `IoU >= 0.50`.
+- **5 hành động HITL ròng:**
+  - `accepted`: khớp pha 1 (không đổi lớp và hình học trong ngưỡng `1.0` px).
+  - `resized`: khớp cùng lớp nhưng chênh ít nhất 1 cạnh `> geometry_pixels`.
+  - `relabeled`: khớp khác lớp (cũng thống kê riêng `relabeled_and_resized` nếu vừa đổi lớp vừa đổi kích thước).
+  - `deleted`: hộp AI ban đầu không ghép được với hộp sau.
+  - `added`: hộp mới ở `ai_assisted` không ghép được với hộp AI ban đầu.
+- **Tỷ lệ chuẩn:** `Correction rate = (deleted + resized + relabeled) / initial_boxes`; `Addition rate = added / final_boxes`. Các hành động theo từng hộp ảnh trên API `/runs/{run_id}/images/{image_id}` ánh xạ theo ID hộp `ai_assisted`; hộp `deleted` không còn trong ảnh sau nên chỉ hiển thị ở thống kê tổng hợp correction. Đây là biến đổi ròng giữa hai snapshot, không phản ánh các thao tác undo trung gian.
+- **Anchoring Bias Index (`anchoring_bias()`):** Đo chênh lệch tỷ lệ các cặp TP khớp lỏng trong dải `0.55 <= IoU < 0.80` giữa hai quy trình có người: `index = assisted_loose_ratio - manual_loose_ratio`. Giá trị dương gợi ý xu hướng người làm giữ sát hộp AI sẵn có thay vì chỉnh khít biên như khi vẽ tay từ đầu.
 
-TP là số cặp, FP là hộp dự đoán dư, FN là hộp tham chiếu bỏ sót. Precision=TP/(TP+FP), recall=TP/(TP+FN), F1=2TP/(2TP+FP+FN). Mẫu số bằng 0 hiển thị N/A. Matched IoU là trung bình IoU trên TP, luôn đọc cùng recall. Tổng hợp micro trên toàn tập và báo cáo từng lớp. by_timeofday dựa vào metadata ảnh. Phân tích kích thước, che khuất và nhầm lớp chuyên sâu cần bổ sung phân tầng cùng cỡ mẫu nếu dùng trong báo cáo cuối.
+## 8. Timing, ClickHouse Telemetry, Chi phí & Bất định
 
-## AP và score của nhãn người
+- **Timing từ ClickHouse CVAT & Inference timing:** Thời gian thao tác của con người được trích xuất trực tiếp từ chuỗi sự kiện ClickHouse CVAT (`/api/events/export`) qua `sync_cvat_telemetry()`, cộng dồn các khoảng giữa hai sự kiện liên tiếp không vượt quá `idle_cutoff_sec` (tham số hữu hạn trong `(0, 600]`, mặc định `60` giây) làm `active_seconds`, và tổng khoảng từ sự kiện đầu tới sự kiện cuối của mỗi job làm `wall_seconds` (`0 < active_seconds <= wall_seconds`, chỉ chốt vào `timings.csv` khi mọi job của block đã `completed` và bị khóa sau `evaluated`). Số liệu ClickHouse phản ánh dấu vết tương tác trong trình biên tập CVAT, không thay cho quan sát kỷ luật thao tác khi người dùng để trang job mở liên tục dưới ngưỡng `idle_cutoff_sec`. Inference đo bằng `time.perf_counter()` quanh từng ảnh có đồng bộ CUDA (`torch.cuda.synchronize()`), loại ảnh warm-up đầu tiên khỏi timed pass.
+- **Chi phí & ROI Simulator:** `Cost = (human_active_seconds * human_hourly_rate + inference_seconds * machine_hourly_rate) / 3600` (mặc định đơn vị `VND`; khi chưa khai báo đơn giá, giữ `N/A`). Trên tab **Chi phí**, bộ giả lập quy mô (1.000–100.000 ảnh) nội suy từ tốc độ thực đo và đơn giá cấu hình; mọi giả định chi phí cơ hội hoặc đơn giá cần ghi rõ nguồn.
+- **Khoảng tin cậy (`paired_bootstrap`):** Bootstrap ghép cặp theo `scene_id` (hoặc từng ảnh nếu chưa gắn `scene_id`), mặc định `1000` lần lặp, `seed = 17`, lấy percentile 95% CI cho hiệu số `micro-F1 (ai_assisted − manual)`. Với 4 annotator và cỡ mẫu nhỏ, khoảng tin cậy phản ánh bất định theo ảnh trong mẫu, chưa đại diện quần thể annotator rộng hơn.
 
-Dùng pycocotools COCOeval với AP50 và mAP@[.50:.95], 101 điểm recall, maxDets=100 mỗi lớp/ảnh. Quy tắc COCO AP sử dụng matching và sắp theo score của COCOeval, độc lập với matching F1 đã định nghĩa. AI giữ confidence từ inference. manual và ai_assisted dùng score 1.0. Khi có tie, thứ tự hộp tác động AP. Ghi seed mặc định 17 và chạy 23,31 để báo cáo khoảng min/max trên ba thứ tự cố định. Đây là kiểm tra độ nhạy giới hạn. Đưa F1 và precision/recall lên phần so sánh chính, dùng AP để đáp ứng yêu cầu và bổ trợ diễn giải. Không suy score người từ IoU tham chiếu.
+## 9. Đánh giá Downstream YOLO (`downstream.py`)
 
-## Correction và timing
+- Lệnh `downstream-export` và `downstream-train` cho phép huấn luyện và đánh giá các bộ nhãn (`manual`, `ai_prelabel`, `ai_assisted`) trên **cùng tập validation độc lập** với nhiều seed (mặc định `17,23,31`), trọng số khởi điểm `yolo26n.pt` hoặc `yolo26s.pt` cùng ngân sách `epochs`/`imgsz`.
+- Trước khi train, runner xác nhận các workflow có cùng ID ảnh, tên tệp, kích thước và kiểm tra checksum đã khai báo trên cùng kho ảnh. Code tự động chặn rò rỉ trực tiếp nếu phát hiện trùng `file_name` hoặc `sha256` ảnh giữa tập train và tập val; tuy nhiên nhóm vẫn phải tự bảo đảm tách biệt theo **scene/video** và kiểm tra nguồn checkpoint trước khi kết luận lợi ích downstream.
 
-Khóa 1–1 các hộp không đổi giữa snapshot AI trước/sau (cùng lớp, lệch cạnh <= 1 pixel, IoU >= 0.50) trước khi ghép hình học 1–1 các hộp còn lại không ràng buộc lớp, IoU >= 0.50. Chênh một trong bốn cạnh vượt 1 pixel được tính đổi hình học. Ghi riêng số thêm, xóa, đổi lớp và đổi hình học. Correction rate=(số xóa+số hộp được ghép có đổi lớp hoặc hình học)/số hộp AI ban đầu. Một hộp có hai loại sửa tính một lần trong tử số chung. Addition rate=số thêm/số hộp cuối. Thay đổi lớn có thể thành một lần xóa và thêm. Đây là thay đổi ròng, thiếu thông tin về những thao tác đã hoàn tác.
+## 10. Điều kiện kết luận & tái lập
 
-Đo active time theo block, gồm xem ảnh, sửa, review và xác nhận. Pause khi nghỉ hoặc làm công việc khác. Wall time chạy từ start tới submit. Timer xuất CSV có session_id. Người phụ trách audit đối chiếu assignment và log CVAT, tránh nộp trùng hoặc thiếu. CSV tổng hợp chưa tự kiểm chứng người thật hay tự động xác minh block ảnh, cần lưu bảng đối chiếu trong hồ sơ run.
-
-Inference đo perf_counter quanh dự đoán từng ảnh có synchronize CUDA, bao gồm đọc ảnh và pipeline predict. Warm-up một ảnh đầu loại khỏi timed pass và ghi rõ. Metadata có timings theo ảnh, thời gian các stage của Ultralytics, thiết bị, config, hash model và manifest. Model load, warm-up, upload/download và môi trường cài đặt được ghi riêng khi báo cáo thời gian toàn quy trình.
-
-## Cost và uncertainty
-
-Cost workflow=(human_active_seconds*human_hourly_rate+inference_seconds*machine_hourly_rate)/3600. Ghi đơn vị tiền và nguồn đơn giá. Với dịch vụ miễn phí, chi phí thanh toán có thể bằng 0 theo tài khoản thực tế. Chi phí cơ hội là một giả định riêng nếu nhóm muốn phân tích, ghi rõ trong config và thuyết minh. Thời gian audit, thiết lập và vận chuyển file cần ghi riêng, công thức hiện tại đo phần công việc gán nhãn cùng inference. Khi cộng tổng chi phí thực hiện thí nghiệm, lượt AI dùng chung được tính một lần.
-
-Evaluator cung cấp bootstrap ghép cặp theo ảnh, hoặc scene_id nếu đã khai báo, cho chênh lệch micro-F1 assisted−manual. Mặc định 1000 lần, percentile CI 95%, seed 17. Đây là bất định theo ảnh trong mẫu. Với bốn annotator và ít ảnh, kết luận về quần thể annotator và các nhóm hiếm còn hạn chế. Báo cáo thời gian từng người, số block và mô tả kinh nghiệm để người đọc đánh giá yếu tố con người.
-
-## Tính tái lập và điều kiện kết luận
-
-Lưu manifest, ảnh checksum, reference đã audit, checkpoint hash, config, submissions thô, timing, phiên bản môi trường và kết quả JSON. Final cần đủ ba bộ nhãn trên cùng ảnh, timing cả hai human workflow và metadata inference. Báo cáo AP cùng tie sensitivity, correction cùng mẫu số và thời gian theo thành phần. Chỉ điền bảng thực nghiệm từ run dữ liệu thực. Fixture tổng hợp phải có nhãn rõ và đặt ngoài kết quả nghiên cứu.
+Nếu có dữ liệu calibration, hash của các bài calibration tham gia tính `run_id` để kết quả IAA thay đổi theo đúng đầu vào. Mỗi run hợp lệ lưu trọn vẹn trong thư mục 64 ký tự hex (`run_id`) gồm `result.json`, `reference.json`, `manual.json`, `ai_prelabel.json`, `ai_assisted.json` cùng hash mã nguồn evaluator, phiên bản thư viện (`numpy`, `scipy`, `pycocotools`), `manifest`, `timings` và audit trail. Chỉ dùng kết quả `data_kind = "real"` cho báo cáo nghiên cứu; mọi số liệu `synthetic_fixture` chỉ phục vụ kiểm thử phần mềm.

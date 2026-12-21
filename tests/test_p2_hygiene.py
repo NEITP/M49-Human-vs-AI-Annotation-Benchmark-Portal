@@ -59,7 +59,7 @@ def test_prepare_skips_crowd_and_preserves_regular_boxes(tmp_path, include_crowd
         assert data["annotations"] == [
             dict(id=1, image_id=1, category_id=1, bbox=[10, 20, 20, 30],
                  area=600, iscrowd=0, attributes={}),
-            dict(id=2, image_id=1, category_id=4, bbox=[40, 10, 10, 50],
+            dict(id=2, image_id=1, category_id=3, bbox=[40, 10, 10, 50],
                  area=500, iscrowd=0, attributes={"crowd": False}),
         ]
 
@@ -80,6 +80,9 @@ def test_container_configuration():
     for directory in ("src", "configs", "docs"):
         assert f"COPY {directory} ./{directory}" in dockerfile
     assert "127.0.0.1:8000:8000" in compose
+    assert "host.docker.internal:host-gateway" in compose
+    assert "ANNOTABENCH_CVAT:-http://host.docker.internal:8080" in compose
+    assert "ANNOTABENCH_CVAT_PUBLIC:-http://localhost:8080" in compose
     mounts = [line.strip().split("#", 1)[0].strip() for line in compose.splitlines()
               if line.strip().startswith("- ./")]
     assert "- ./artifacts:/app/artifacts" in mounts

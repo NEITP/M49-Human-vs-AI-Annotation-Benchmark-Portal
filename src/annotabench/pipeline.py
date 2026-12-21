@@ -2,7 +2,6 @@
 import csv
 from copy import deepcopy
 import importlib.metadata
-import json
 import math
 import platform
 import random
@@ -13,8 +12,8 @@ from pathlib import Path
 
 from PIL import Image
 
-from .data import CLASSES, WORKFLOWS, digest, file_hash, read_json, validate, write_json
-from .evaluation import coco_ap, correction, paired_bootstrap, quality
+from .data import BDD_TO_UNIFIED, CLASSES, COCO_TO_UNIFIED, STRATA, WORKFLOWS, classify_stratum, digest, file_hash, read_json, validate, write_json
+from .evaluation import anchoring_bias, coco_ap, correction, inter_annotator_agreement, paired_bootstrap, quality
 
 
 # Chuyển BDD100K, lấy mẫu luân phiên timeofday có seed; tham chiếu vẫn cần người audit.
@@ -23,10 +22,21 @@ def prepare(labels_path, image_root, output, pilot_count=12, final_count=48, see
     records = read_json(labels_path)
     rng = random.Random(seed)
     groups = {}
+    prepared = {}
     for record in records:
         if not (Path(image_root) / record["name"]).is_file():
             continue
-        groups.setdefault(record.get("attributes", {}).get("timeofday", "unspecified"), []).append(record)
+        attrs = record.get("attributes", {}) or {}
+        valid = []
+        for label in record.get("labels", []):
+            if bool((label.get("attributes") or {}).get("crowd")) or bool(label.get("iscrowd", 0)):
+                continue
+            category = BDD_TO_UNIFIED.get(str(label.get("category", "")).lower().strip())
+            if category in CLASSES and "box2d" in label:
+                valid.append(label)
+        stratum = classify_stratum(attrs, valid)
+        prepared[id(record)] = (valid, stratum)
+        groups.setdefault(stratum, []).append(record)
     for group in groups.values():
         rng.shuffle(group)
     selected = []
@@ -38,20 +48,21 @@ def prepare(labels_path, image_root, output, pilot_count=12, final_count=48, see
         raise ValueError("Not enough readable images for requested splits")
     for split, records in [("pilot", selected[:pilot_count]), ("final", selected[pilot_count:])]:
         skipped_crowd = 0
-        data = dict(info=dict(dataset="BDD100K", split=split, seed=seed, status="reference_requires_audit", category_aliases={"person":"pedestrian"}),
+        data = dict(info=dict(dataset="BDD100K", split=split, seed=seed, status="reference_requires_audit", category_aliases=dict(BDD_TO_UNIFIED), strata=list(STRATA)),
                     images=[], annotations=[], categories=[dict(id=i, name=n) for i, n in enumerate(CLASSES, 1)])
         for index, record in enumerate(records, 1):
             path = Path(image_root) / record["name"]
+            valid_labels, stratum = prepared[id(record)]
             with Image.open(path) as image:
                 width, height = image.size
             data["images"].append(dict(id=index, file_name=record["name"], width=width, height=height,
-                                       sha256=file_hash(path), attributes=record.get("attributes", {})))
+                                       sha256=file_hash(path), attributes=dict(record.get("attributes", {}) or {}, stratum=stratum, occlusion_ratio=(sum(bool((x.get("attributes") or {}).get("occluded")) for x in valid_labels)/len(valid_labels) if valid_labels else 0.0))))
             for label in record.get("labels", []):
                 # L8: loại crowd trước khi tạo annotation, không xóa cờ rồi coi như hộp thường.
                 if bool(label.get("attributes", {}).get("crowd")) or bool(label.get("iscrowd", 0)):
                     skipped_crowd += 1
                     continue
-                category = {"person":"pedestrian"}.get(label["category"],label["category"])
+                category = BDD_TO_UNIFIED.get(str(label.get("category", "")).lower().strip())
                 if category not in CLASSES or "box2d" not in label:
                     continue
                 box = label["box2d"]
@@ -64,19 +75,19 @@ def prepare(labels_path, image_root, output, pilot_count=12, final_count=48, see
         write_json(Path(output) / f"{split}.reference.json", data)
 
 
-# Chuyển KITTI 2D: van_policy quyết định ánh xạ Van; loại Tram, không đổi thành bus.
+# Chuyển KITTI 2D: van_policy quyết định ánh xạ Van; loại Tram, Person_sitting và Misc.
 def prepare_kitti(labels_dir, image_root, output, pilot_count=12, final_count=48,
                   seed=17, van_policy="exclude", skip_dontcare_images=False):
-    """Convert KITTI 2D labels to audited-later, four-category reference splits.
+    """Convert KITTI 2D labels to audited-later, five-category reference splits.
 
     Label counters describe each exported split; skipped_dontcare_images counts
     exclusions from the entire readable source pool before seeded sampling.
     """
-    if van_policy not in ("exclude", "car", "truck"):
-        raise ValueError("van_policy must be exclude, car, or truck")
+    if van_policy not in ("exclude", "car", "heavy_vehicle"):
+        raise ValueError("van_policy must be exclude, car, or heavy_vehicle")
     if pilot_count < 0 or final_count < 0 or pilot_count + final_count <= 0:
         raise ValueError("Split counts must be nonnegative and have a positive total")
-    aliases = {"Car": "car", "Truck": "truck", "Pedestrian": "pedestrian"}
+    aliases = {"Car": "car", "Truck": "heavy_vehicle", "Pedestrian": "pedestrian", "Cyclist": "two_wheeler"}
     if van_policy != "exclude":
         aliases["Van"] = van_policy
     image_root = Path(image_root)
@@ -158,9 +169,9 @@ def prepare_kitti(labels_dir, image_root, output, pilot_count=12, final_count=48
         data = dict(info=dict(dataset="KITTI", split=split, seed=seed,
             status="reference_requires_audit", category_aliases=dict(aliases),
             van_policy=van_policy, skip_dontcare_images=skip_dontcare_images,
-            unsupported_classes=["bus"], conversion_stats=stats,
+            unsupported_classes=["traffic_light"], conversion_stats=stats,
             conversion_stats_scope="Label counts cover this split; skipped_dontcare_images covers the source pool",
-            limitations=["KITTI has no native bus class; Tram is excluded, not mapped to bus",
+            limitations=["KITTI has no native traffic_light class; Tram, Person_sitting and Misc are excluded",
                          "DontCare regions are counted only, never encoded as iscrowd or ignore; predictions there may count as false positives unless these images are skipped"]),
             images=[], annotations=[], categories=[dict(id=i, name=n) for i, n in enumerate(CLASSES, 1)])
         for index, record in enumerate(records, 1):
@@ -206,7 +217,7 @@ def infer(reference, image_root, weights, output, conf=0.05, nms_iou=0.7, imgsz=
     if not Path(weights).is_file():
         raise ValueError("Download weights first so the exact checkpoint can be hashed")
     model = YOLO(weights)
-    mapping = {"car":1, "truck":2, "bus":3, "person":4}
+    mapping = {k: CLASSES.index(v) + 1 for k, v in COCO_TO_UNIFIED.items()}
     model_classes = [i for i, name in model.names.items() if name in mapping]
     kwargs = dict(conf=conf, iou=nms_iou, imgsz=imgsz, device=device, verbose=False,
                   classes=model_classes, max_det=1000, seed=seed, deterministic=True)
@@ -244,6 +255,10 @@ def read_timings(path):
 
 
 # Tổng hợp active/wall time theo workflow, người và block; từ chối phiên trùng/thời lượng sai.
+def _add_wall(previous, seconds):
+    return None if previous is None or seconds is None else previous + seconds
+
+
 def timing_breakdown(path):
     """Aggregate validated human timing sessions with optional participant/block IDs."""
     totals = {name:0.0 for name in WORKFLOWS}
@@ -257,18 +272,20 @@ def timing_breakdown(path):
                 raise ValueError("Duplicate session or invalid human workflow")
             seen.add(key)
             duration = float(row["active_seconds"])
-            wall = float(row["wall_seconds"])
-            if not 0 <= duration <= wall < float("inf"):
+            # Legacy imports only recorded active time. Do not invent elapsed time.
+            unknown = row.get("wall_source") == "unavailable" and row["wall_seconds"] == ""
+            wall = None if unknown else float(row["wall_seconds"])
+            if not 0 <= duration < float("inf") or (wall is not None and not duration <= wall < float("inf")):
                 raise ValueError("Timing requires 0 <= active_seconds <= wall_seconds")
             workflow = row["workflow"]
             totals[workflow] += duration
-            wall_totals[workflow] += wall
+            wall_totals[workflow] = _add_wall(wall_totals[workflow], wall)
             annotator, block = (row.get("annotator") or "").strip(), (row.get("block") or "").strip()
             if annotator:
                 item = by_annotator.setdefault(annotator, {}).setdefault(workflow,
                     dict(active_seconds=0.0, wall_seconds=0.0, sessions=0, blocks=[]))
                 item["active_seconds"] += duration
-                item["wall_seconds"] += wall
+                item["wall_seconds"] = _add_wall(item["wall_seconds"], wall)
                 item["sessions"] += 1
                 if block and block not in item["blocks"]:
                     item["blocks"].append(block)
@@ -279,7 +296,7 @@ def timing_breakdown(path):
                 if (item["annotator"], item["workflow"]) != (annotator, workflow):
                     raise ValueError("Timing block has conflicting annotator or workflow")
                 item["active_seconds"] += duration
-                item["wall_seconds"] += wall
+                item["wall_seconds"] = _add_wall(item["wall_seconds"], wall)
                 item["sessions"] += 1
     if not all(totals[w] > 0 for w in ("manual", "ai_assisted")):
         raise ValueError("Both human workflows require measured timing")
@@ -359,7 +376,7 @@ def evaluate_prelabel(reference, prediction, output_path, config, inference_meta
 
 
 # Kiểm tra đủ ba workflow, tính chất lượng/sửa nhãn/chi phí và lưu run theo hash đầu vào.
-def evaluate_run(reference, predictions, output_root, config, timings=None, inference_metadata=None, timing_details=None, prelabel_seed=None):
+def evaluate_run(reference, predictions, output_root, config, timings=None, inference_metadata=None, timing_details=None, prelabel_seed=None, calibration_submissions=None):
     if timings is not None and timing_details is not None and timing_details.get("totals") != timings:
         raise ValueError("Timing breakdown totals do not match timings")
     validate(reference)
@@ -395,6 +412,8 @@ def evaluate_run(reference, predictions, output_root, config, timings=None, infe
                     evaluator_source_sha256=source_hash, environment=environment)
     if prelabel_seed is not None:
         identity["prelabel_seed"] = digest(prelabel_seed)
+    if calibration_submissions is not None:
+        identity["calibration_sha256"] = digest(calibration_submissions)
     run_id = digest(identity)
     root = Path(output_root)
     root.mkdir(parents=True, exist_ok=True)
@@ -421,13 +440,17 @@ def evaluate_run(reference, predictions, output_root, config, timings=None, infe
             sequential_seconds=sequential_seconds, image_count=image_count, submitted_boxes=submitted_boxes,
             human_seconds_per_image=human_seconds/image_count if human_seconds is not None and image_count else None,
             human_seconds_per_box=human_seconds/submitted_boxes if human_seconds is not None and submitted_boxes > 0 else None,
+            throughput_boxes_per_hour=(submitted_boxes/human_seconds)*3600 if human_seconds is not None and human_seconds > 0 else None,
+            throughput_images_per_hour=(image_count/human_seconds)*3600 if human_seconds is not None and human_seconds > 0 else None,
             sequential_seconds_per_image=sequential_seconds/image_count if sequential_seconds is not None and image_count else None,
             cost=cost, currency=config.get("currency"), cost_basis="configured rates; independent workflow accounting")
         metrics[name] = values
     result = dict(run_id=run_id, data_kind=config["data_kind"], provenance=identity, metrics=metrics, timing_breakdown=timing_details,
         correction=correction(prelabel_seed if prelabel_seed is not None else predictions["ai_prelabel"], predictions["ai_assisted"], config.get("correction_match_iou",0.5),config.get("geometry_pixels",1.0)),
         paired_bootstrap=paired_bootstrap(reference, metrics["manual"]["per_image"], metrics["ai_assisted"]["per_image"], samples=config.get("bootstrap_samples",1000)),
-        limitations=["Human constant-score AP depends on tied-score ordering", "COCO AP caps detections at 100 per image/category; F1 uses all submitted boxes", "Correction counts infer net edits from snapshots", "Timing CSV is self-reported and requires session audit", "Local portal exposes reference overlays after submission lock"])
+        anchoring_bias=anchoring_bias(reference, predictions["manual"], predictions["ai_assisted"]),
+        inter_annotator_agreement=inter_annotator_agreement(reference, calibration_submissions or {}),
+        limitations=["Human constant-score AP depends on tied-score ordering", "COCO AP caps detections at 100 per image/category; F1 uses all submitted boxes", "Correction counts infer net edits from snapshots", config.get("timing_source", "Timing CSV requires source and session audit"), "Local portal exposes reference overlays after submission lock"])
     result["ai_prelabel_operating"] = quality(reference, prelabel_seed) if prelabel_seed is not None else None
     if prelabel_seed is not None:
         result["correction"]["baseline"] = "cvat_seed_snapshot"

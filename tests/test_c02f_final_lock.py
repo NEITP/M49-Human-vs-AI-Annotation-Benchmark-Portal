@@ -90,14 +90,13 @@ def test_final_lock_invalid_weights(workspace, value):
     assert lock(client).status_code == 422
 
 
-def test_optional_lock_inputs_and_notes(workspace):
+@pytest.mark.parametrize("relative", ["configs/benchmark.json", "artifacts/data/final.reference.json",
+                                      "artifacts/data/assignments.json", "docs/annotation-guide.md"])
+def test_lock_requires_all_inputs(workspace, relative):
     base, _, client = workspace
-    for relative in ("configs/benchmark.json", "artifacts/data/final.reference.json", "artifacts/data/assignments.json", "docs/annotation-guide.md"):
-        (base / relative).unlink()
-    assert lock(client).status_code == 200
-    saved = read_json(api.AUTOMATION / "final-lock.json")
-    assert saved["notes"] == ""
-    assert all(saved[key] is None for key in ("benchmark_config_sha256", "final_manifest_sha256", "final_assignments_sha256", "annotation_guide_sha256"))
+    (base / relative).unlink()
+    assert lock(client).status_code == 422
+    assert not (api.AUTOMATION / "final-lock.json").exists()
 
 
 @pytest.mark.parametrize("role", ["A1", "A2", "A3", "A4", "A5"])
@@ -184,13 +183,14 @@ def test_verify_rejects_changed_locked_inputs(workspace, change, match):
 
 
 @pytest.mark.parametrize("null_fields", [False, True])
-def test_verify_legacy_lock(workspace, null_fields):
+def test_reject_incomplete_legacy_lock(workspace, null_fields):
     base, reference, _ = workspace
     saved = dict(inference={"conf": .1}, pilot_reviewed_by="fixture_A5", checkpoint_sha256=file_hash(base / "weights.pt"))
     if null_fields:
         saved.update({key: None for key in ("benchmark_config_sha256", "final_manifest_sha256", "final_assignments_sha256", "annotation_guide_sha256")})
     write_json(api.AUTOMATION / "final-lock.json", saved)
-    verify(base, reference)
+    with pytest.raises(ValueError, match="benchmark_config"):
+        verify(base, reference)
 
 
 # Tạo timing tổng hợp có danh tính và mốc thời gian để kiểm tra nguồn gốc.
@@ -342,6 +342,7 @@ def test_automation_evaluate_passes_timing_details(workspace, monkeypatch):
     plan = automation.task_plan(reference, assignment, "pilot")
     folder = api.AUTOMATION / "pilot"
     write_json(folder / "state.json", dict(tasks={s["key"]: dict(s, id=i, url="unused") for i, s in enumerate(plan)}))
+    write_json(folder / "status.json", dict(status="human_submissions_collected"))
     predictions, metadata = evaluation_inputs(reference)
     write_json(folder / "ai_prelabel.json", predictions["ai_prelabel"])
     write_json(folder / "ai_prelabel.json.metadata.json", metadata)
@@ -393,3 +394,63 @@ for(const audit of [false,true]) {
 """
     path = Path(api.__file__).parent / "static/workflow.js"
     subprocess.run(["node", "-e", script, str(path)], capture_output=True, text=True, check=True)
+
+
+@pytest.mark.parametrize("step", ["plan", "infer", "sync", "collect", "all", "evaluate", "telemetry"])
+def test_evaluated_split_is_terminal(workspace, monkeypatch, step):
+    base, _, _ = workspace
+    folder = api.AUTOMATION / "pilot"
+    before = {p: p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+    monkeypatch.chdir(base)
+    monkeypatch.setattr(sys, "argv", ["automation", "--step", step])
+    monkeypatch.setattr(automation, "_run", lambda *_: pytest.fail("must stop before side effects"))
+    if step == "telemetry":
+        with pytest.raises(ValueError, match="Timing is locked"):
+            automation.main()
+    else:
+        automation.main()
+    assert {p: p.read_bytes() for p in folder.rglob("*") if p.is_file()} == before
+
+
+def test_calibration_changes_run_identity(workspace):
+    base, reference, _ = workspace
+    predictions, _ = evaluation_inputs(reference)
+    config = read_json(base / "configs/benchmark.json")
+    calibration = {"A1": reference, "A2": deepcopy(reference)}
+    def evaluate():
+        return pipeline.evaluate_run(reference, predictions, base / "runs", config,
+                                     calibration_submissions=calibration)
+    first = evaluate()
+    assert evaluate() == first
+    calibration["A2"]["annotations"][0]["bbox"][0] += 2
+    second = evaluate()
+    assert first != second
+    assert read_json(first / "result.json")["inter_annotator_agreement"]["mean_iou"] == 1
+    assert read_json(second / "result.json")["inter_annotator_agreement"]["mean_iou"] < 1
+
+
+@pytest.mark.parametrize("reason", ["evaluated", "final-lock"])
+def test_revision_cli_honors_portal_locks(workspace, reason):
+    base, ref, client = workspace
+    if reason == "final-lock":
+        assert lock(client).status_code == 200
+        write_json(api.AUTOMATION / "pilot/status.json", {"status": "planned"})
+    ref["annotations"][0]["bbox"][0] += 1
+    write_json(base / "revision.json", ref)
+    current = base / "artifacts/data/pilot.reference.json"
+    before = current.read_bytes()
+    tool = Path(__file__).resolve().parents[1] / "tools/revise_reference.py"
+    result = subprocess.run([sys.executable, str(tool), "--split", "pilot", "--candidate",
+                             "revision.json", "--reviewer", "fixture", "--notes", "test"],
+                            cwd=base, text=True, capture_output=True)
+    assert result.returncode and "Ground truth is locked" in result.stderr
+    assert current.read_bytes() == before
+
+
+def test_final_lock_defers_during_concurrent_update(workspace):
+    from annotabench.references import split_writer
+    _, _, client = workspace
+    with split_writer(api.AUTOMATION / "final"):
+        assert lock(client).status_code == 409
+        assert not (api.AUTOMATION / "final-lock.json").exists()
+    assert lock(client).status_code == 200

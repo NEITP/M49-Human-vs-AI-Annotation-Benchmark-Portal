@@ -2,10 +2,46 @@
 
 Quản lý revision tham chiếu bất biến theo hash, tách danh tính ảnh khỏi nội dung nhãn.
 """
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
+
+from filelock import FileLock, Timeout
+
 from .data import digest, read_json, validate, write_json
+
+
+class SplitBusy(ValueError):
+    pass
+
+
+@contextmanager
+def split_writer(folder):
+    """Serialize Portal, CLI and watcher writes across processes."""
+    folder = Path(folder).resolve()
+    folder.parent.mkdir(parents=True, exist_ok=True)
+    lock = FileLock(folder.parent / f".{folder.name}.write.lock", timeout=0)
+    try:
+        lock.acquire()
+    except Timeout:
+        raise SplitBusy("Split is being updated; retry when the current operation finishes") from None
+    try:
+        yield
+    finally:
+        lock.release()
+
+
+def evaluated_status(folder):
+    path = Path(folder) / "status.json"
+    status = read_json(path) if path.is_file() else {}
+    return status if status.get("status") == "evaluated" else None
+
+
+def require_editable_reference(folder):
+    folder = Path(folder)
+    if evaluated_status(folder) or (folder.name == "pilot" and (folder.parent / "final-lock.json").exists()):
+        raise ValueError("Ground truth is locked after evaluation or Final lock")
 
 
 # Hash ảnh/metadata/taxonomy độc lập nhãn để sửa nhãn mà giữ nguyên danh tính thí nghiệm.
@@ -43,6 +79,7 @@ def archive_reference(folder, reference):
 
 # Giữ manifest ảnh/taxonomy; lưu bản cũ và mới, revision mới cần audit lại.
 def revise_reference(current_path, candidate_path, folder, reviewer, notes):
+    require_editable_reference(folder)
     if not reviewer.strip() or not notes.strip():
         raise ValueError("Reviewer and revision notes required")
     old, new = validate(read_json(current_path)), validate(read_json(candidate_path))

@@ -4,29 +4,54 @@ import re
 import csv
 import math
 import threading
-import uuid
 import functools
+import json
 from datetime import datetime, timezone
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi import Body, Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.gzip import GZipMiddleware
 
 from .data import WORKFLOWS, digest, file_hash, read_json, write_json
-from .references import current_audit, manifest_hash
+from .references import current_audit, manifest_hash, require_editable_reference, split_writer, SplitBusy
 from . import access
 identity_for_request = access.identity
 check_csrf = access.valid_csrf
 
 app = FastAPI(title="AnnotaBench", version="0.1.0")
 app.add_middleware(GZipMiddleware, minimum_size=1000)
+
+
+@app.exception_handler(SplitBusy)
+async def split_busy(request, error):
+    return JSONResponse({"detail": str(error)}, status_code=409)
+
+
 ROOT = Path(os.environ.get("ANNOTABENCH_RUNS", "artifacts/runs")).resolve()
 IMAGES = Path(os.environ.get("ANNOTABENCH_IMAGES", "artifacts/images")).resolve()
 STATIC = Path(__file__).parent / "static"
 AUTOMATION = Path(os.environ.get("ANNOTABENCH_AUTOMATION", "artifacts/automation")).resolve()
 TIMING_LOCK = threading.Lock()
+REFERENCE_LOCK = threading.Lock()
+MAX_REFERENCE_BYTES = 20 * 1024 * 1024
+
+
+async def reference_upload_body(request: Request):
+    # Bound streamed bodies too; Content-Length alone is not reliable for chunked uploads.
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > MAX_REFERENCE_BYTES:
+            raise HTTPException(413, "Ground truth request exceeds 20 MiB")
+        body.extend(chunk)
+    try:
+        payload = json.loads(body)
+        if not isinstance(payload, dict):
+            raise ValueError("Expected a JSON object")
+        return payload
+    except (ValueError, UnicodeError, RecursionError):
+        raise HTTPException(422, "Invalid ground truth JSON object") from None
 
 
 # Xác định gốc workspace để đọc cấu hình và hash đầu vào thí nghiệm.
@@ -39,12 +64,21 @@ def workspace_root():
     return Path(__file__).resolve().parents[2]
 
 
-# Chỉ cấp quyền xem --demo khi bật chế độ, kết nối loopback và không có x-forwarded-for.
-def is_demo_request(request):
-    return (os.environ.get("ANNOTABENCH_DEMO") == "1"
-            and request.client is not None
+# Chỉ cấp quyền xem cục bộ (demo hoặc local-review) khi bật chế độ, kết nối loopback và không có x-forwarded-for.
+def _is_loopback_direct(request):
+    return (request.client is not None
             and request.client.host in ("127.0.0.1", "::1", "localhost", "testclient")
             and "x-forwarded-for" not in request.headers)
+
+
+def is_demo_request(request):
+    return os.environ.get("ANNOTABENCH_DEMO") == "1" and _is_loopback_direct(request)
+
+
+def is_local_review_request(request):
+    return (os.environ.get("ANNOTABENCH_LOCAL_REVIEW") == "1"
+            and os.environ.get("ANNOTABENCH_DEMO") != "1"
+            and _is_loopback_direct(request))
 
 
 # RBAC fail-closed: thiếu phiên bị chặn; A1–A4 chỉ dùng allowlist, phần còn lại dành cho A5.
@@ -62,26 +96,35 @@ async def access_control(request, call_next):
 
     public = {"/health", "/login.html", "/login.js", "/style.css", "/auth/login"}
     demo = is_demo_request(request)
-    if demo:
-        # Demo chỉ đọc, kể cả route login công khai, để không phát sinh ghi qua CVAT.
+    local_review = (not demo) and is_local_review_request(request)
+    if demo or local_review:
+        mode_name = "Demo" if demo else "Local review"
+        mode_slug = "demo" if demo else "local review"
+        # Chế độ xem cục bộ chỉ đọc, kể cả route login công khai, để không phát sinh ghi.
         if request.method not in ("GET", "HEAD", "OPTIONS"):
-            return secured(JSONResponse({"detail": "Demo mode is read-only"}, status_code=403))
+            return secured(JSONResponse({"detail": f"{mode_name} mode is read-only"}, status_code=403))
         if (path == "/automation/reference" or path.startswith("/automation/reference/")
-                or path in ("/reference.html", "/reference.js")):
-            return secured(JSONResponse({"detail": "Reference endpoints disabled in demo mode"}, status_code=403))
-        request.state.actor = {"id": 0, "username": "demo_viewer", "role": "A5", "csrf": ""}
+                or path.startswith("/admin/")
+                or path in ("/reference.html", "/reference.js", "/members.html", "/members.js")):
+            return secured(JSONResponse({"detail": f"Reference endpoints disabled in {mode_slug} mode"}, status_code=403))
+        request.state.actor = {
+            "id": 0,
+            "username": "demo_viewer" if demo else "local_reviewer",
+            "role": "A5",
+            "csrf": "",
+        }
     if request.method not in ("GET", "HEAD", "OPTIONS"):
         # Origin được gửi lên phải khớp Portal; thao tác ghi có phiên còn phải qua CSRF bên dưới.
         origin = request.headers.get("origin")
         if origin and origin != str(request.base_url).rstrip("/"):
             return secured(JSONResponse({"detail": "Cross-origin write rejected"}, status_code=403))
-    if path not in public and not demo:
+    if path not in public and not demo and not local_review:
         actor = identity_for_request(request)
         if actor is None:
-            if path in ("/", "/workflow.html", "/timer.html", "/index.html"):
+            if path in ("/", "/workflow.html", "/index.html"):
                 return secured(RedirectResponse("/login.html", status_code=303))
             return secured(JSONResponse({"detail": "Sign in required"}, status_code=401))
-        participant = {"/auth/me", "/auth/logout", "/auth.js", "/workflow.html", "/workflow.js", "/timer.html", "/timer.js", "/timer-identity.js", "/automation/status", "/automation/timings"}
+        participant = {"/auth/me", "/auth/logout", "/auth.js", "/workflow.html", "/workflow.js", "/automation/status"}
         if path not in participant and actor["role"] != "A5":
             return secured(JSONResponse({"detail": "A5 access required"}, status_code=403))
         if request.method not in ("GET", "HEAD", "OPTIONS") and not check_csrf(request, actor):
@@ -98,7 +141,9 @@ def sign_in(payload: dict, request: Request, response: Response):
     username, password = payload.get("username"), payload.get("password")
     if not isinstance(username, str) or not isinstance(password, str) or len(username)>150 or len(password)>256:
         raise HTTPException(422, "Username and password required")
-    session, actor = access.login(username, password, request.client.host)
+    if not username.strip() or not password:
+        raise HTTPException(422, "Username and password required")
+    session, actor = access.login(username.strip(), password, request.client.host)
     response.set_cookie(access.COOKIE, session, httponly=True, samesite="strict", secure=request.url.scheme == "https", max_age=4*3600)
     return {key: actor[key] for key in ("username", "role", "csrf")}
 
@@ -107,6 +152,24 @@ def sign_in(payload: dict, request: Request, response: Response):
 @app.get("/auth/me")
 def whoami(request: Request):
     return dict({key: request.state.actor[key] for key in ("username", "role", "csrf")}, cvat_url=os.environ.get("ANNOTABENCH_CVAT_PUBLIC", "http://localhost:8080"))
+
+
+@app.get("/admin/members")
+def enrolled_members():
+    users = access.members()
+    return dict(users=users, version=digest(users), roles=access.ROLES)
+
+
+@app.put("/admin/members")
+def update_members(payload: dict, request: Request):
+    with access.MEMBERS_LOCK:
+        if payload.get("version") != digest(access.members()):
+            raise HTTPException(409, "Membership changed; reload before saving")
+        try:
+            access.save_members(payload.get("users"), request.state.actor)
+        except (ValueError, TypeError) as error:
+            raise HTTPException(422, str(error)) from None
+    return enrolled_members()
 
 
 # Thu hồi phiên trong RAM và xóa cookie trình duyệt.
@@ -136,6 +199,7 @@ def run_folder(run_id):
 def health(request: Request):
     return {"status":"ok", "request_scheme": request.url.scheme,
             "demo_mode": os.environ.get("ANNOTABENCH_DEMO") == "1",
+            "local_review_mode": os.environ.get("ANNOTABENCH_LOCAL_REVIEW") == "1" and os.environ.get("ANNOTABENCH_DEMO") != "1",
             "cvat_public_origin": os.environ.get("ANNOTABENCH_CVAT_PUBLIC", "http://localhost:8080").rstrip("/")}
 
 
@@ -166,23 +230,16 @@ def automation_status(request: Request):
             if image_ids:
                 image_count = len(image_ids)
         measured = set()
-        records = []
-        for session_path in (folder / "timing_sessions").glob("*.json"):
-            try:
-                records.append(read_json(session_path))
-            except (ValueError, OSError):
-                continue
         csv_path = folder / "timings.csv"
         if csv_path.is_file():
             with csv_path.open(encoding="utf-8-sig", newline="") as source:
-                records.extend(csv.DictReader(source))
-        for record in records:
-            try:
-                active = float(record["active_seconds"])
-                if math.isfinite(active) and active > 0:
-                    measured.add(tuple(record[key] for key in ("annotator", "workflow", "block")))
-            except (KeyError, ValueError, TypeError):
-                continue
+                for record in csv.DictReader(source):
+                    try:
+                        active = float(record["active_seconds"])
+                        if math.isfinite(active) and active > 0:
+                            measured.add(tuple(record[key] for key in ("annotator", "workflow", "block")))
+                    except (KeyError, ValueError, TypeError):
+                        continue
         for task in tasks:
             task["timing_recorded"] = tuple(task.get(key) for key in ("annotator", "workflow", "block")) in measured
         public = os.environ.get("ANNOTABENCH_CVAT_PUBLIC", "http://localhost:8080").rstrip("/")
@@ -200,6 +257,9 @@ def automation_status(request: Request):
                 task.pop("initial_shapes", None)
             result[split] = {"status": {"status": "assigned" if own else "not_started"}, "tasks": own, "image_count": image_count}
             continue
+        telemetry_path = folder / "telemetry.json"
+        if telemetry_path.is_file():
+            result[split]["telemetry"] = read_json(telemetry_path)
         watcher_path = folder / "watcher.json"
         if not watcher_path.is_file():
             watcher = {"health": "not_running"}
@@ -229,49 +289,28 @@ def automation_status(request: Request):
     return result
 
 
-# Nhận timing đúng block/vai trò; UUID không được dùng lại với nội dung khác.
-@app.post("/automation/timings")
-def record_timing(row: dict, request: Request):
-    fields = ["session_id", "annotator", "workflow", "block", "active_seconds", "wall_seconds"]
+# Đồng bộ ClickHouse telemetry của CVAT cho A5; cập nhật telemetry.json và timings.csv cho block đã hoàn tất (khóa 409 sau evaluated).
+@app.post("/automation/telemetry/{split}/sync")
+def sync_telemetry(split: str, payload: dict | None = Body(default=None)):
+    if split not in ("pilot", "final"):
+        raise HTTPException(404, "Unknown split")
+    forbidden = {"username", "password", "token", "api_key", "cvat_password", "cvat_token", "cvat_url", "url", "headers"}
+    if forbidden.intersection(payload or {}):
+        raise HTTPException(422, "Server-side CVAT session is required; do not send credentials")
+    cutoff = (payload or {}).get("idle_cutoff_sec", 60.0)
+    if (isinstance(cutoff, bool) or not isinstance(cutoff, (int, float))
+            or not math.isfinite(cutoff) or not 0 < cutoff <= 600):
+        raise HTTPException(422, "idle_cutoff_sec must be finite and in (0, 600]")
+    from .automation import CVAT, sync_cvat_telemetry
     try:
-        row = {key: row[key] for key in fields}
-        session_id = str(uuid.UUID(row["session_id"]))
-        active, wall = float(row["active_seconds"]), float(row["wall_seconds"])
-        if not math.isfinite(wall) or not 0 < active <= wall:
-            raise ValueError("Invalid duration")
-    except (KeyError, TypeError, ValueError):
-        raise HTTPException(422, "Valid session UUID and 0 < active_seconds <= wall_seconds are required") from None
-    if request.state.actor["role"] != "A5" and row["annotator"] != request.state.actor["role"]:
-        raise HTTPException(403, "Cannot submit timing for another annotator")
-    selected = None
-    for split in ("pilot", "final"):
-        state_path = AUTOMATION / split / "state.json"
-        if state_path.is_file():
-            tasks = read_json(state_path)["tasks"].values()
-            if any(all(task.get(key) == row[key] for key in ("annotator", "workflow", "block")) for task in tasks):
-                selected = AUTOMATION / split
-    if selected is None:
-        raise HTTPException(422, "Session must match a CVAT block from the workflow page")
-    with TIMING_LOCK:
-        # Sau evaluated trả 409, giữ timing đã dùng cho kết quả có thể tái lập.
-        status_path = selected / "status.json"
-        if status_path.is_file() and read_json(status_path).get("status") == "evaluated":
-            raise HTTPException(409, "Timing is locked after split evaluation; existing timings preserved")
-        sessions = selected / "timing_sessions"
-        sessions.mkdir(parents=True, exist_ok=True)
-        path = sessions / f"{session_id}.json"
-        if path.exists() and read_json(path) != row:
-            raise HTTPException(409, "Session ID already contains different timing; original preserved")
-        write_json(path.with_suffix(".tmp"), row)
-        path.with_suffix(".tmp").replace(path)
-        temporary = selected / "timings.csv.tmp"
-        with temporary.open("w", encoding="utf-8", newline="") as target:
-            writer = csv.DictWriter(target, fieldnames=fields)
-            writer.writeheader()
-            for session in sorted(sessions.glob("*.json")):
-                writer.writerow(read_json(session))
-        temporary.replace(selected / "timings.csv")
-    return {"status": "saved", "session_id": session_id}
+        client = CVAT(os.environ.get("ANNOTABENCH_CVAT", "http://localhost:8080"),
+                      os.environ.get("ANNOTABENCH_CVAT_CREDENTIALS", str(AUTOMATION / ".cvat-session.json")))
+        with TIMING_LOCK, split_writer(AUTOMATION / split):
+            return sync_cvat_telemetry(client, AUTOMATION / split, float(cutoff))
+    except ValueError as error:
+        raise HTTPException(409, str(error)) from error
+    except (RuntimeError, OSError) as error:
+        raise HTTPException(502, str(error)) from error
 
 
 # Cấp nhãn tham chiếu cho A5 qua middleware, tránh rò rỉ tới annotator.
@@ -284,6 +323,61 @@ def reference_for_manager(split: str):
         raise HTTPException(404, "Reference file not prepared")
     reference = read_json(path)
     return dict(reference=reference, reference_sha256=digest(reference))
+
+
+@app.post("/automation/reference/{split}")
+def upload_reference(split: str, request: Request, payload: dict = Depends(reference_upload_body)):
+    """Import COCO ground truth with optimistic concurrency and immutable history."""
+    from .data import validate
+    from .references import archive_reference, revise_reference
+    from .automation import atomic_json
+    from tempfile import TemporaryDirectory
+    if split not in ("pilot", "final"):
+        raise HTTPException(404, "Unknown split")
+    notes = payload.get("notes")
+    if not isinstance(notes, str) or not notes.strip():
+        raise HTTPException(422, "Revision notes required")
+    candidate = payload.get("reference")
+    try:
+        validate(candidate)
+        digest(candidate)  # Reject non-JSON numbers, including metadata NaN.
+    except (ValueError, KeyError, TypeError, OverflowError, RecursionError) as error:
+        raise HTTPException(422, "Invalid COCO ground truth: " + str(error)) from None
+    folder = AUTOMATION / split
+    current = AUTOMATION.parent / "data" / f"{split}.reference.json"
+    with REFERENCE_LOCK, split_writer(folder):
+        try:
+            require_editable_reference(folder)
+        except ValueError as error:
+            raise HTTPException(409, str(error)) from None
+        previous = read_json(current) if current.is_file() else None
+        if payload.get("reference_sha256") != (digest(previous) if previous else None):
+            raise HTTPException(409, "Reference changed; reload before uploading")
+        if previous is None and (folder / "state.json").exists():
+            raise HTTPException(409, "Restore the original reference for existing CVAT tasks first")
+        lock_path = AUTOMATION / "final-lock.json"
+        if split == "final" and lock_path.exists():
+            expected = read_json(lock_path).get("final_manifest_sha256")
+            if expected and expected != manifest_hash(candidate):
+                raise HTTPException(409, "Ground truth images differ from the locked Final manifest")
+        try:
+            if previous is not None:
+                with TemporaryDirectory() as temporary:
+                    candidate_path = Path(temporary) / "reference.json"
+                    write_json(candidate_path, candidate)
+                    record = revise_reference(current, candidate_path, folder, request.state.actor["username"], notes)
+            else:
+                key = archive_reference(folder, candidate)
+                record = dict(reference_sha256=key, parent_reference_sha256=None,
+                              reviewer=request.state.actor["username"], reviewer_id=request.state.actor["id"],
+                              notes=notes, recorded_at=datetime.now(timezone.utc).isoformat(), audit_confirmed=False)
+                write_json(folder / "references" / "revisions" / f"{key}.json", record)
+                atomic_json(current, candidate)
+        except (ValueError, KeyError, TypeError) as error:
+            raise HTTPException(422, str(error)) from None
+    return dict(status="reference_imported", reference_sha256=digest(candidate),
+                images=len(candidate["images"]), annotations=len(candidate["annotations"]),
+                audit_current=current_audit(folder, candidate) is not None)
 
 
 # Phục vụ ảnh audit trong thư mục cho phép, chặn đường dẫn vượt ra ngoài.
@@ -304,6 +398,11 @@ def reference_image(split: str, image_id: int):
 def confirm_reference_audit(split: str, payload: dict, request: Request):
     if split not in ("pilot", "final"):
         raise HTTPException(404, "Unknown split")
+    with split_writer(AUTOMATION / split):
+        return _confirm_reference_audit(split, payload, request)
+
+
+def _confirm_reference_audit(split, payload, request):
     folder = AUTOMATION / split
     reference_path = AUTOMATION.parent / "data" / f"{split}.reference.json"
     if not reference_path.is_file():
@@ -329,6 +428,11 @@ def confirm_reference_audit(split: str, payload: dict, request: Request):
 # Chỉ khóa khi Pilot đã đánh giá và audit còn hiệu lực; đóng băng cấu hình/model/manifest.
 @app.post("/automation/final-lock")
 def lock_final(payload: dict, request: Request):
+    with split_writer(AUTOMATION / "pilot"), split_writer(AUTOMATION / "final"):
+        return _lock_final(payload, request)
+
+
+def _lock_final(payload, request):
     status_path = AUTOMATION / "pilot/status.json"
     if not status_path.is_file() or read_json(status_path)["status"] != "evaluated":
         raise HTTPException(409, "Finish the pilot benchmark before locking final settings")
@@ -371,15 +475,28 @@ def lock_final(payload: dict, request: Request):
     final_reference_path = AUTOMATION.parent / "data/final.reference.json"
     assignments_path = AUTOMATION.parent / "data/assignments.json"
     guide_path = base / "docs/annotation-guide.md"
-    # Hash mở rộng ngăn đổi assignment, hướng dẫn hoặc manifest sau khi duyệt Pilot.
+    from .automation import task_plan
+    from .data import validate
+    for required in (benchmark_path, final_reference_path, assignments_path, guide_path):
+        if not required.is_file():
+            raise HTTPException(422, f"Missing required Final input: {required.name}")
+    try:
+        final_reference = validate(read_json(final_reference_path))
+        assignments = read_json(assignments_path)
+        task_plan(final_reference, assignments, "final")
+        benchmark = read_json(benchmark_path)
+        if not isinstance(benchmark, dict) or not benchmark or not guide_path.read_text(encoding="utf-8").strip():
+            raise ValueError("Empty benchmark config or annotation guide")
+    except (ValueError, KeyError, TypeError, OSError, AttributeError) as error:
+        raise HTTPException(422, f"Invalid Final input: {error}") from None
     lock = dict(inference=config["inference"], weights=str(weights_value), checkpoint_sha256=file_hash(weights_path),
                 pilot_reviewed_by=request.state.actor["username"], pilot_reviewed_by_id=request.state.actor["id"],
                 notes=str(payload.get("notes", "")).strip(), pilot_run=pilot_run,
                 pilot_reference_sha256=digest(reference),
-                benchmark_config_sha256=digest(read_json(benchmark_path)) if benchmark_path.is_file() else None,
-                final_manifest_sha256=manifest_hash(read_json(final_reference_path)) if final_reference_path.is_file() else None,
-                final_assignments_sha256=digest(read_json(assignments_path)) if assignments_path.is_file() else None,
-                annotation_guide_sha256=file_hash(guide_path) if guide_path.is_file() else None,
+                benchmark_config_sha256=digest(benchmark),
+                final_manifest_sha256=manifest_hash(final_reference),
+                final_assignments_sha256=digest(assignments),
+                annotation_guide_sha256=file_hash(guide_path),
                 locked_at=datetime.now(timezone.utc).isoformat())
     from .automation import atomic_json
     atomic_json(existing, lock)
@@ -395,6 +512,9 @@ def _cached_data_kind(path: str, mtime_ns: int, size: int):
 def _cached_run(folder: str, mtimes_tuple: tuple):
     sets = {name: read_json(Path(folder) / f"{name}.json")
             for name in ["reference"] + WORKFLOWS}
+    result_path = Path(folder) / "result.json"
+    result = read_json(result_path)
+    config = result.get("provenance", {}).get("config", {})
     reference = sets["reference"]
     annotations_by_image = {}
     for name, data in sets.items():
@@ -405,12 +525,13 @@ def _cached_run(folder: str, mtimes_tuple: tuple):
     return dict(images=reference["images"],
                 images_by_id={im["id"]: im for im in reference["images"]},
                 categories=reference.get("categories", []),
-                annotations_by_image=annotations_by_image)
+                annotations_by_image=annotations_by_image, config=config)
 
 
 def _run_data(run_id: str):
     folder = run_folder(run_id)
     stats = [(folder / f"{name}.json").stat() for name in ["reference"] + WORKFLOWS]
+    stats.append((folder / "result.json").stat())
     return _cached_run(str(folder), tuple((s.st_mtime_ns, s.st_size) for s in stats))
 
 
@@ -448,8 +569,22 @@ def detail(run_id: str, image_id: int):
     image = cached["images_by_id"].get(image_id)
     if image is None:
         raise HTTPException(404,"Unknown image")
-    return dict(image=image, categories=cached["categories"], annotations={
-        name: index.get(image_id, []) for name, index in cached["annotations_by_image"].items()})
+    annotations = {name: index.get(image_id, []) for name, index in cached["annotations_by_image"].items()}
+    before = [box for box in annotations.get("ai_prelabel", []) if box.get("id") is not None]
+    seed_conf = cached["config"].get("cvat_seed_conf")
+    if isinstance(seed_conf, (int, float)) and not isinstance(seed_conf, bool) and seed_conf > 0:
+        before = [box for box in before if box.get("score", 1.0) >= float(seed_conf)]
+    after = [box for box in annotations.get("ai_assisted", []) if box.get("id") is not None]
+    from .evaluation import correction_box_actions, match
+    matches = {
+        workflow: [[g, p] for g, p, _ in match(annotations["reference"], annotations[workflow])]
+        for workflow in WORKFLOWS
+    }
+    correction_actions = correction_box_actions(before, after,
+        cached["config"].get("correction_match_iou", 0.5),
+        cached["config"].get("geometry_pixels", 1.0)) if after else {}
+    return dict(image=image, categories=cached["categories"], annotations=annotations,
+                correction_actions=correction_actions, matches=matches)
 
 
 # Phục vụ ảnh gốc sau kiểm tra đường dẫn nằm trong thư mục cho phép.

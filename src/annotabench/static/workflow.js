@@ -1,4 +1,4 @@
-// Theo dõi Pilot/Final với liên kết task, timer, form audit và form khóa cấu hình.
+// Theo dõi Pilot/Final với liên kết task CVAT, đồng bộ thời gian ClickHouse, form audit và form khóa cấu hình.
 const names = { manual: "Manual", ai_assisted: "AI-assisted" };
 const states = {
   not_started: "Chưa bắt đầu",
@@ -6,7 +6,7 @@ const states = {
   cvat_tasks_ready: "Đã chuẩn bị task",
   waiting_for_human_submissions: "Đang chờ bài gán nhãn",
   waiting_for_reference_audit: "Chờ audit tham chiếu",
-  waiting_for_measured_timings: "Chờ CSV thời gian",
+  waiting_for_measured_timings: "Chờ đồng bộ thời gian CVAT (timings.csv)",
   evaluated: "Đã đánh giá",
   inference_ready: "Đã chạy AI",
 };
@@ -234,7 +234,7 @@ function render(data) {
           `${task.step ? "Bước " + task.step + " · " : ""}${task.annotator} · ${names[task.workflow]} · Block: ${task.block}`,
         ),
       );
-      row.append(element("p", "① Mở timer → ② Mở CVAT → ③ Hoàn tất"));
+      row.append(element("p", "① Mở CVAT → ② Gán nhãn & lưu → ③ Hoàn tất job (thời gian lấy tự động từ CVAT)"));
       const badge = element(
         "span",
         task.timing_recorded === true ? "✓ Đã ghi timing" : "Chưa ghi timing",
@@ -242,25 +242,13 @@ function render(data) {
       badge.className =
         "badge " + (task.timing_recorded === true ? "running" : "pending");
       row.append(badge);
-      const timer = element("a", "Mở timer");
-      timer.className = "btn";
-      timer.href =
-        "/timer.html?" +
-        new URLSearchParams({
-          annotator: task.annotator,
-          workflow: task.workflow,
-          block: task.block,
-        }) +
-        "#timer";
-      timer.target = "_blank";
-      timer.rel = "noopener";
       const link = element("a", "Mở CVAT");
       link.className = "btn";
       link.href = task.url;
       link.target = "_blank";
       link.rel = "noopener";
-      link.style.marginLeft = "24px";
-      row.append(timer, link);
+      link.style.marginLeft = "12px";
+      row.append(link);
       section.append(row);
     }
     if (group.reference_sha256) {
@@ -269,6 +257,17 @@ function render(data) {
       viewer.target = "_blank";
       viewer.rel = "noopener";
       section.append(viewer);
+    }
+    if (group.reference_sha256 || group.telemetry) {
+      const panel = element("div"); panel.id = "telemetry-panel-" + split; panel.className = "telemetry-panel";
+      panel.append(element("h3", "Thời gian thao tác từ ClickHouse CVAT (A5)"));
+      const sync = element("button", "Đồng bộ log ClickHouse (A5)");
+      const message = element("p"); message.setAttribute("role", "status");
+      sync.onclick = async () => { sync.disabled = true; message.textContent = "Đang đồng bộ log…"; try { const response = await fetch("/automation/telemetry/" + encodeURIComponent(split) + "/sync", {method:"POST"}); if(!response.ok) throw Error(response.status); message.textContent = "Đồng bộ hoàn tất."; await load(); } catch(e) { message.textContent = uiError(e.message); sync.disabled = false; } };
+      panel.append(sync, message);
+      const blocks = group.telemetry?.blocks;
+      if (Array.isArray(blocks) && blocks.length) { const table=element("table"),head=element("tr"); for(const title of ["Block","Active CVAT (s)","Wall (s)","Khoảng nghỉ bỏ qua","Trạng thái Job"]) head.append(element("th",title)); table.append(head); for(const b of blocks){const row=element("tr");for(const value of [b.block,b.clickhouse_seconds,b.wall_seconds,b.idle_gaps_skipped,b.job_status])row.append(element("td",value==null?"N/A":String(value)));table.append(row);} panel.append(table); }
+      section.append(panel);
     }
     if (group.reference_sha256 && !group.audit_current)
       confirmation(

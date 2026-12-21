@@ -6,7 +6,7 @@ from copy import deepcopy
 import numpy as np
 from scipy.optimize import linear_sum_assignment
 
-from .data import CLASSES
+from .data import CLASSES, classify_stratum
 
 
 # Tính giao trên hợp bbox [x, y, width, height] liên tục, không cộng thêm một pixel.
@@ -46,10 +46,15 @@ def summarize(rows):
 
 
 # Tính overall, per_class, by_timeofday và per_image với matching cùng lớp tại IoU 0.5.
+def _image_stratum(image, annotations):
+    return classify_stratum(image.get("attributes") or {}, annotations)
+
+
 def quality(reference, prediction):
     rows = []
     per_class = {name: [] for name in CLASSES}
     groups = {}
+    strata_groups = {}
     for image in reference["images"]:
         truth = [a for a in reference["annotations"] if a["image_id"] == image["id"]]
         proposed = [a for a in prediction["annotations"] if a["image_id"] == image["id"]]
@@ -58,59 +63,120 @@ def quality(reference, prediction):
         rows.append(row)
         group = image.get("attributes", {}).get("timeofday", "unspecified")
         groups.setdefault(group, []).append(row)
+        strata_groups.setdefault(_image_stratum(image, truth), []).append(row)
         for class_id, name in enumerate(CLASSES, 1):
             gt_class = [a for a in truth if a["category_id"] == class_id]
             pred_class = [a for a in proposed if a["category_id"] == class_id]
             matched = match(gt_class, pred_class)
             per_class[name].append(dict(tp=len(matched), fp=len(pred_class)-len(matched), fn=len(gt_class)-len(matched), iou_sum=sum(p[2] for p in matched)))
     return dict(overall=summarize(rows), per_class={k: summarize(v) for k, v in per_class.items()},
-                by_timeofday={k: summarize(v) for k, v in groups.items()}, per_image=rows)
+                by_timeofday={k: summarize(v) for k, v in groups.items()},
+                by_stratum={k: summarize(v) for k, v in strata_groups.items()}, per_image=rows)
 
 
 # Đo sửa ròng qua hai snapshot, không suy ra thao tác thực tế hay thao tác đã hoàn tác.
+def _correction_image(left, right, match_threshold, geometry_pixels):
+    locked = []
+    if left and right:
+        overlaps = np.array([[iou(a["bbox"], b["bbox"]) for b in right] for a in left])
+        unchanged = np.zeros(overlaps.shape, dtype=bool)
+        for l, a in enumerate(left):
+            x, y, w, h = a["bbox"]
+            for r, b in enumerate(right):
+                xx, yy, ww, hh = b["bbox"]
+                delta = max(abs(x-xx), abs(y-yy), abs(x+w-xx-ww), abs(y+h-yy-hh))
+                unchanged[l, r] = a["category_id"] == b["category_id"] and delta <= geometry_pixels and overlaps[l, r] >= match_threshold
+        bonus = min(len(left), len(right)) + 1
+        rows, columns = linear_sum_assignment(np.where(unchanged, bonus + overlaps, 0), maximize=True)
+        locked = [(int(l), int(r)) for l, r in zip(rows, columns) if unchanged[l, r]]
+    used_l, used_r = {l for l, _ in locked}, {r for _, r in locked}
+    rem_l, rem_r = [i for i in range(len(left)) if i not in used_l], [i for i in range(len(right)) if i not in used_r]
+    pairs = [(l, r, 1.0) for l, r in locked]
+    if rem_l and rem_r:
+        pairs.extend((rem_l[l], rem_r[r], score) for l, r, score in match([left[i] for i in rem_l], [right[i] for i in rem_r], match_threshold, same_class=False))
+    matched_l, matched_r = {l for l, _, _ in pairs}, {r for _, r, _ in pairs}
+    counts = dict(accepted=0, resized=0, relabeled=0, deleted=len(left)-len(matched_l), added=len(right)-len(matched_r))
+    by_class = {name: dict(initial=0, final=0, accepted=0, resized=0, relabeled=0, deleted=0, added=0) for name in CLASSES}
+    for a in left: by_class[CLASSES[a["category_id"]-1]]["initial"] += 1
+    for b in right: by_class[CLASSES[b["category_id"]-1]]["final"] += 1
+    for l, r, _ in pairs:
+        a, b = left[l], right[r]
+        x,y,w,h=a["bbox"]; xx,yy,ww,hh=b["bbox"]
+        changed_geometry=max(abs(x-xx),abs(y-yy),abs(x+w-xx-ww),abs(y+h-yy-hh)) > geometry_pixels
+        action="relabeled" if a["category_id"] != b["category_id"] else ("resized" if changed_geometry else "accepted")
+        counts[action] += 1
+        by_class[CLASSES[a["category_id"]-1]][action] += 1
+    for i,a in enumerate(left):
+        if i not in matched_l: by_class[CLASSES[a["category_id"]-1]]["deleted"] += 1
+    for i,b in enumerate(right):
+        if i not in matched_r: by_class[CLASSES[b["category_id"]-1]]["added"] += 1
+    return counts, by_class, pairs
+
+
+def correction_box_actions(before_boxes, after_boxes, match_threshold=0.5, geometry_pixels=1.0):
+    _, _, pairs = _correction_image(before_boxes, after_boxes, match_threshold, geometry_pixels)
+    used = {r for _, r, _ in pairs}
+    actions = {}
+    for l,r,_ in pairs:
+        a,b=before_boxes[l],after_boxes[r]; x,y,w,h=a["bbox"]; xx,yy,ww,hh=b["bbox"]
+        geom=max(abs(x-xx),abs(y-yy),abs(x+w-xx-ww),abs(y+h-yy-hh)) > geometry_pixels
+        actions[str(b["id"])]="relabeled" if a["category_id"] != b["category_id"] else ("resized" if geom else "accepted")
+    for i,b in enumerate(after_boxes):
+        if i not in used: actions[str(b["id"])]="added"
+    return actions
+
+
 def correction(before, after, match_threshold=0.5, geometry_pixels=1.0):
-    deleted = added = class_changed = geometry_changed = edited = 0
+    actions=dict(accepted=0,resized=0,relabeled=0,deleted=0,added=0)
+    by_stratum={}
+    by_class={name:dict(initial=0,final=0,accepted=0,resized=0,relabeled=0,deleted=0,added=0) for name in CLASSES}
+    class_changed=geometry_changed=relabeled_and_resized=0
     for image in before["images"]:
-        left = [a for a in before["annotations"] if a["image_id"] == image["id"]]
-        right = [a for a in after["annotations"] if a["image_id"] == image["id"]]
-        if left and right:
-            overlaps = np.array([[iou(a["bbox"], b["bbox"]) for b in right] for a in left])
-            unchanged = np.zeros(overlaps.shape, dtype=bool)
-            for l, a in enumerate(left):
-                x, y, w, h = a["bbox"]
-                for r, b in enumerate(right):
-                    xx, yy, ww, hh = b["bbox"]
-                    edge_delta = max(abs(x-xx), abs(y-yy), abs(x+w-xx-ww), abs(y+h-yy-hh))
-                    unchanged[l, r] = (a["category_id"] == b["category_id"]
-                                       and edge_delta <= geometry_pixels
-                                       and overlaps[l, r] >= match_threshold)
-            # L2, pha 1: khóa tối đa cặp không đổi rồi tối đa IoU, tránh ghép chéo tạo sửa giả.
-            bonus = min(len(left), len(right)) + 1
-            scores = np.where(unchanged, bonus + overlaps, 0)
-            rows, columns = linear_sum_assignment(scores, maximize=True)
-            locked = [(l, r) for l, r in zip(rows, columns) if unchanged[l, r]]
-            locked_left = {l for l, _ in locked}
-            locked_right = {r for _, r in locked}
-            left = [a for l, a in enumerate(left) if l not in locked_left]
-            right = [a for r, a in enumerate(right) if r not in locked_right]
-        # Pha 2: ghép phần còn lại không ràng buộc lớp để nhận ra cả đổi lớp lẫn đổi hình học.
-        pairs = match(left, right, match_threshold, same_class=False)
-        deleted += len(left) - len(pairs)
-        added += len(right) - len(pairs)
-        for l, r, _ in pairs:
-            changed_class = left[l]["category_id"] != right[r]["category_id"]
-            x, y, w, h = left[l]["bbox"]
-            xx, yy, ww, hh = right[r]["bbox"]
-            changed_geometry = max(abs(x-xx), abs(y-yy), abs(x+w-xx-ww), abs(y+h-yy-hh)) > geometry_pixels
-            class_changed += int(changed_class)
-            geometry_changed += int(changed_geometry)
-            edited += int(changed_class or changed_geometry)
-    initial, final = len(before["annotations"]), len(after["annotations"])
-    return dict(method="net_snapshot_geometry_matching", initial_boxes=initial, final_boxes=final,
-                deleted=deleted, added=added, class_changed=class_changed, geometry_changed=geometry_changed,
-                correction_rate=(deleted+edited)/initial if initial else None,
-                addition_rate=added/final if final else None,
-                match_threshold=match_threshold, geometry_pixels=geometry_pixels)
+        left=[a for a in before["annotations"] if a["image_id"]==image["id"]]
+        right=[a for a in after["annotations"] if a["image_id"]==image["id"]]
+        counts,classes,pairs=_correction_image(left,right,match_threshold,geometry_pixels)
+        for k,v in counts.items(): actions[k]+=v
+        for name,values in classes.items():
+            for k,v in values.items(): by_class[name][k]+=v
+        group=by_stratum.setdefault(_image_stratum(image,left),dict(accepted=0,resized=0,relabeled=0,deleted=0,added=0))
+        for k,v in counts.items(): group[k]+=v
+        for l,r,_ in pairs:
+            a,b=left[l],right[r]; x,y,w,h=a["bbox"]; xx,yy,ww,hh=b["bbox"]
+            cc=a["category_id"] != b["category_id"]
+            cg=max(abs(x-xx),abs(y-yy),abs(x+w-xx-ww),abs(y+h-yy-hh)) > geometry_pixels
+            class_changed+=int(cc); geometry_changed+=int(cg); relabeled_and_resized+=int(cc and cg)
+    initial,final=len(before["annotations"]),len(after["annotations"])
+    for values in by_class.values(): values["correction_rate"]=(values["resized"]+values["relabeled"]+values["deleted"])/values["initial"] if values["initial"] else None
+    edited=actions["resized"]+actions["relabeled"]
+    return dict(method="net_snapshot_geometry_matching",initial_boxes=initial,final_boxes=final,deleted=actions["deleted"],added=actions["added"],class_changed=class_changed,geometry_changed=geometry_changed,correction_rate=(actions["deleted"]+edited)/initial if initial else None,addition_rate=actions["added"]/final if final else None,match_threshold=match_threshold,geometry_pixels=geometry_pixels,actions=actions,relabeled_and_resized=relabeled_and_resized,by_stratum=by_stratum,by_class=by_class)
+
+
+def anchoring_bias(reference, manual_prediction, assisted_prediction, iou_threshold=0.5, loose_low=0.55, loose_high=0.80):
+    def scores(prediction):
+        result=[]
+        for image in reference["images"]:
+            truth=[a for a in reference["annotations"] if a["image_id"]==image["id"]]
+            proposed=[a for a in prediction["annotations"] if a["image_id"]==image["id"]]
+            result.extend(v for _,_,v in match(truth,proposed,iou_threshold))
+        return result
+    manual,assisted=scores(manual_prediction),scores(assisted_prediction)
+    ratio=lambda values: sum(loose_low<=v<loose_high for v in values)/len(values) if values else None
+    mr,ar=ratio(manual),ratio(assisted)
+    return dict(index=ar-mr if ar is not None and mr is not None else None,manual_loose_ratio=mr,assisted_loose_ratio=ar,manual_matched=len(manual),assisted_matched=len(assisted),loose_band=[loose_low,loose_high])
+
+
+def inter_annotator_agreement(reference, submissions_by_annotator, iou_threshold=0.5):
+    names=sorted(submissions_by_annotator); matched=[]; overlap=set()
+    for i,left_name in enumerate(names):
+        for right_name in names[i+1:]:
+            left=submissions_by_annotator[left_name]; right=submissions_by_annotator[right_name]
+            lids={a["image_id"] for a in left.get("annotations",[])}; rids={a["image_id"] for a in right.get("annotations",[])}
+            for image_id in lids & rids:
+                l=[a for a in left["annotations"] if a["image_id"]==image_id]; r=[a for a in right["annotations"] if a["image_id"]==image_id]
+                if l and r:
+                    overlap.add(image_id); matched.extend(v for _,_,v in match(l,r,iou_threshold))
+    if len(names)<2 or not matched: return dict(status="not_measured",mean_iou=None,pair_count=0,overlap_images=0)
+    return dict(status="measured",mean_iou=sum(matched)/len(matched),pair_count=len(matched),overlap_images=len(overlap))
 
 
 # Chạy COCOeval; nhãn người dùng score 1.0, seed kiểm soát thứ tự tie để đo độ nhạy AP.
@@ -139,7 +205,7 @@ def coco_ap(reference, prediction, human=False, seed=17):
             dt.createIndex()
         evaluator = COCOeval(gt, dt, "bbox")
         evaluator.params.imgIds = sorted(im["id"] for im in reference["images"])
-        evaluator.params.catIds = list(range(1, 5))
+        evaluator.params.catIds = list(range(1, len(CLASSES) + 1))
         evaluator.evaluate()
         evaluator.accumulate()
         evaluator.summarize()

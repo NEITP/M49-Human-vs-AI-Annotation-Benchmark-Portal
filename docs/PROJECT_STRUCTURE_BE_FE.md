@@ -1,139 +1,124 @@
-# Bản đồ Cấu trúc Dự án M49 · AnnotaBench (Backend, Frontend, Yêu cầu Bài & Điểm Sửa)
+# Bản đồ Cấu trúc Dự án M49 · AnnotaBench (Backend, Frontend, Tài liệu & Điểm sửa)
 
-Tài liệu này giúp bạn định vị nhanh **đâu là Backend (BE)**, **đâu là Frontend (FE)**, **thư mục nào chứa yêu cầu gốc & tài liệu báo cáo/demo**, và **muốn sửa tính năng nào thì mở đúng file nào**.
+Tài liệu này định vị nhanh các thành phần **Backend (BE)**, **Frontend buildless (FE)**, **tài liệu nghiệp vụ**, **công cụ vận hành** và **vị trí cần mở khi chỉnh sửa**.
 
 ---
 
-## 1. Tổng quan Cấu trúc Thư mục Dự án
+## 1. Cấu trúc Thư mục trong Repository
 
 ```text
-m49/
-├── src/annotabench/                  # [BACKEND + FRONTEND CHÍNH] Mã nguồn cài đặt của gói annotabench
-│   ├── __init__.py                   # [BE] Khởi tạo package Python
-│   ├── api.py                        # [BE] FastAPI server, RBAC, CSRF, --demo, endpoint /auth, /automation, /runs
-│   ├── access.py                     # [BE] Quản lý phiên đăng nhập, xác thực qua CVAT, allowlist vai trò A1–A5, CSRF
-│   ├── cvat_gateway.py               # [BE] Reverse proxy tới CVAT (:18080 -> :8080), chặn tự đăng ký, kiểm tra Origin
-│   ├── data.py                       # [BE] Taxonomy 4 lớp, chuẩn hóa COCO, SHA-256 hash & kiểm tra chặt validate()
-│   ├── evaluation.py                 # [BE] Engine khoa học: IoU, matching 1-1, F1, COCO mAP, correction 2 pha, bootstrap
-│   ├── pipeline.py                   # [BE] BDD100K/KITTI prep, chia block crossover, YOLO infer, 2-ngưỡng, timing & evaluate
-│   ├── references.py                 # [BE] Quản lý phiên bản tham chiếu, lưu vết diff & audit theo SHA-256
-│   ├── automation.py                 # [BE] Điều phối CVAT REST API, early task_snapshots, verify_final_lock()
-│   ├── cli.py                        # [BE] Giao diện dòng lệnh 8 subcommand (python -m annotabench.cli ...)
-│   └── static/                       # [FRONTEND BUILDLESS] Toàn bộ HTML/CSS/JS chạy trực tiếp trên trình duyệt
-│       ├── index.html, app.js        # [FE] Trang Dashboard A5 (bảng KPI, biểu đồ, lớp phủ TP/FP/FN, xuất CSV/JSON)
-│       ├── workflow.html, workflow.js# [FE] Trang điều phối chung (A1–A4 chọn Bước 1/2; A5 audit & khóa Final)
-│       ├── timer.html, timer.js      # [FE] Đồng hồ bấm giờ (khóa 1 tab 10s, auto-pause > 5p, localStorage, CSV)
-│       ├── timer-identity.js         # [FE] Ràng buộc annotator/block từ /auth/me trước khi bật nút Timer
-│       ├── reference.html, reference.js # [FE] Trình duyệt xem ảnh & nhãn tham chiếu chỉ đọc dành riêng cho A5
-│       ├── login.html, login.js      # [FE] Trang đăng nhập Portal M49
-│       ├── auth.js                   # [FE] Tải phiên /auth/me, ẩn/hiện menu A5, tự gắn header X-M49-CSRF
-│       └── style.css                 # [FE] Bộ CSS dùng chung cho toàn bộ trang HTML
-│
-├── configs/                          # [CẤU HÌNH THÍ NGHIỆM] Tham số inference & công thức benchmark/chi phí
-│   ├── automation.json               # Model weights, conf, cvat_seed_conf (tùy chọn), nms_iou, imgsz, device
-│   └── benchmark.json                # seed tie AP, ngưỡng IoU matching, bootstrap_samples, đơn giá VND
-│
-├── tools/                            # [SCRIPT VẬN HÀNH & HẬU KIỂM] Chạy độc lập từ dòng lệnh / PowerShell
-│   ├── serve.py                      # Khởi chạy Portal cục bộ & chế độ --demo chỉ đọc an toàn
-│   ├── watch_workflow.py             # Tiến trình nền theo dõi CVAT/timing, lock file, log rotate, thu bài
-│   ├── analyze_pilot.py              # Quét ngưỡng Pilot chọn cvat_seed_conf
-│   ├── build_evidence.py             # Tạo sổ bằng chứng AG-04 và bảng kết quả Markdown AG-05 từ result.json
-│   ├── build_delivery.py             # Đóng gói ZIP bàn giao theo allowlist + quét bí mật fail-closed + SHA256SUMS
-│   ├── create_fixture.py             # Sinh dữ liệu tổng hợp kiểm thử phần mềm (tách biệt dữ liệu thật)
-│   ├── provision_team.py             # Cấp tài khoản CVAT riêng cho A1–A4 & đăng ký A5
-│   ├── revise_reference.py           # Cập nhật phiên bản tham chiếu giữ nguyên task/bài người
-│   ├── connect_cvat.py, make_cloud_bundle.py, merge_timings.py, *.ps1
-│
-├── notebooks/                        # [CLOUD INFERENCE] Notebook chạy YOLO trên Colab/Kaggle GPU
-│   └── Inference_Colab_Kaggle.ipynb  # Notebook duy nhất để inference GPU cloud (đã bỏ bản trùng ở gốc)
-│
-├── tests/                            # [KIỂM THỬ TỰ ĐỘNG] 22 file pytest + Node VM check (hiện đạt 383 passed)
-│   ├── test_*.py                     # Kiểm thử unit, API RBAC, CVAT mock, KITTI, 2-ngưỡng, công cụ vận hành
-│   └── *.js                          # Script test DOM/VM Node cho app.js, auth.js, timer.js, timer-identity.js
-│
-├── docs/                             # [YÊU CẦU BÀI, TÀI LIỆU NGHIỆM THU, HƯỚNG DẪN & BẢN ĐỒ CODE]
-│   ├── protocol.md, acceptance.md    # Yêu cầu đề tài M49, tiêu chí nghiệm thu & phương pháp benchmark
-│   ├── annotation-guide.md           # Quy tắc gán nhãn 4 lớp chuẩn (car, truck, bus, pedestrian)
-│   ├── automation.md, validation.md  # Quy trình tự động hóa, công cụ & biên bản kiểm chứng kỹ thuật
-│   ├── annotator-quickstart.md       # Hướng dẫn nhanh gán nhãn AG-02 cho A1–A4
-│   ├── references.md                 # Tài liệu tham khảo gốc (paper, thư viện, dataset)
-│   ├── PROJECT_STRUCTURE_BE_FE.md    # File này: phân định BE / FE / Yêu cầu & vị trí sửa code
-│   └── LICENSE_VI.md                 # Bản dịch tiếng Việt tham khảo cho giấy phép MIT & điều khoản dataset
-│
-├── artifacts/                        # [DỮ LIỆU RUNTIME - KHÔNG COMMIT] Dữ liệu ảnh, nhãn, models, automation
-├── Dockerfile, compose.yaml          # Đóng gói container chạy Portal không đặc quyền (non-root)
-├── .github/workflows/ci.yml          # Cấu hình CI GitHub Actions (Python 3.12 + Node 20 -> pytest -q)
-├── pyproject.toml                    # Khai báo package Python (.[test], .[inference]) & dependencies
-├── LICENSE                           # Giấy phép MIT bản tiếng Anh chính thức (test_p2_hygiene.py kiểm tra)
-└── README.md, START_HERE.txt         # Tài liệu tổng quan & điểm vào nhanh bằng tiếng Việt
+.
+├── .github/workflows/ci.yml              # GitHub Actions CI (Python 3.12 + Node 20 + pytest)
+├── nuclio-yolo-coco-bdd5/                # Hàm Nuclio CVAT prelabel 5 lớp chuẩn COCO → BDD5
+│   ├── function.yaml                     # Khai báo runtime, env (YOLO_WEIGHTS, YOLO_DEVICE) & nhãn
+│   ├── main.py                           # Handler ánh xạ COCO_TO_BDD5 và suy luận YOLO
+│   └── README.md                         # Hướng dẫn cấu hình & triển khai nuctl
+├── src/annotabench/                      # [BACKEND + FRONTEND] Package Python chính
+│   ├── __init__.py                       # [BE] Khởi tạo package
+│   ├── access.py                         # [BE] Đăng nhập qua CVAT, session 4h, brute-force limit, RBAC, CSRF
+│   ├── api.py                            # [BE] FastAPI server, RBAC middleware, --demo, /auth, /automation, /runs
+│   ├── automation.py                     # [BE] CVAT REST API, early task_snapshots, ClickHouse telemetry, verify_final_lock()
+│   ├── cli.py                            # [BE] CLI 10 subcommand (python -m annotabench.cli ...)
+│   ├── cvat_gateway.py                   # [BE] Reverse proxy tới CVAT (:18080 -> :8080), chặn tự đăng ký, check Origin
+│   ├── data.py                           # [BE] Taxonomy 5 lớp, 4 tầng STRATA, chuẩn hóa COCO, SHA-256 & validate()
+│   ├── downstream.py                     # [BE] Xuất dataset YOLO chống trùng train/val & runner multi-seed
+│   ├── evaluation.py                     # [BE] Matching 1–1, F1, COCO AP, 5 hành động HITL, Anchoring Bias, IAA, bootstrap
+│   ├── pipeline.py                       # [BE] BDD100K/KITTI prep, crossover assignments, infer, 2 ngưỡng, evaluate
+│   ├── references.py                     # [BE] Revision nhãn tham chiếu, lưu lịch sử diff & audit theo SHA-256
+│   └── static/                           # [FRONTEND BUILDLESS] HTML/CSS/JS chạy trực tiếp trên trình duyệt
+│       ├── index.html, app.js            # [FE] Dashboard Hallmark Cobalt/Dusk 3 tab (Tổng quan, Soi nhãn, Chi phí)
+│       ├── workflow.html, workflow.js    # [FE] Điều phối A1–A4 Bước 1/2 (Mở CVAT); A5 đồng bộ ClickHouse timing, audit & khóa Final
+│       ├── reference.html, reference.js  # [FE] A5 tải ground truth COCO JSON và soi nhãn theo phiên bản
+│       ├── members.html, members.js      # [FE] A5 cấp/thu hồi quyền Portal, mỗi A1–A4 gắn một tài khoản
+│       ├── login.html, login.js          # [FE] Trang đăng nhập Portal M49 & dịch thông báo lỗi sang tiếng Việt
+│       ├── auth.js                       # [FE] Khôi phục theme, /auth/me, ẩn [data-manager], tự gắn X-M49-CSRF
+│       └── style.css                     # [FE] Bộ CSS Cobalt (sáng) / Dusk (tối) dùng chung toàn Portal
+├── configs/                              # [CẤU HÌNH THÍ NGHIỆM]
+│   ├── automation.json                   # Đường dẫn weights, conf, cvat_seed_conf (tùy chọn), nms_iou, imgsz, device
+│   └── benchmark.json                    # tie_seeds, correction_match_iou, geometry_pixels, bootstrap_samples, đơn giá VND
+├── tools/                                # [SCRIPT VẬN HÀNH & HẬU KIỂM]
+│   ├── serve.py                          # Khởi chạy Portal cục bộ (--demo và --local-review chỉ đọc)
+│   ├── import_from_main.py               # Chuyển đổi & đánh giá bộ 200 ảnh + 100 val từ nguồn m49_portal.db vào artifacts/
+│   ├── watch_workflow.py                 # Watcher nền theo dõi CVAT/timing, .watch.lock, log rotation
+│   ├── analyze_pilot.py                  # Phân tích ngưỡng Pilot chọn cvat_seed_conf
+│   ├── build_evidence.py                 # Tạo sổ bằng chứng hash & bảng kết quả từ result.json
+│   ├── build_delivery.py                 # Đóng gói ZIP theo allowlist + quét bí mật fail-closed + SHA256SUMS.json
+│   ├── create_fixture.py                 # Sinh synthetic_fixture kiểm thử phần mềm (cô lập khỏi dữ liệu thật)
+│   ├── provision_team.py                 # Tạo tài khoản worker A1–A4 & đăng ký A5
+│   ├── revise_reference.py               # Cập nhật revision tham chiếu giữ nguyên task và bài người
+│   ├── connect_cvat.py                   # Lấy cookie phiên CVAT cục bộ vào .cvat-session.json
+│   ├── make_cloud_bundle.py              # Đóng gói ảnh/manifest rỗng nhãn để chạy GPU cloud
+│   ├── automate.ps1                      # Wrapper PowerShell chạy từng step của annotabench.automation
+│   ├── start_private_access.ps1          # Bật Portal + CVAT Gateway qua Tailscale Serve HTTPS
+│   └── start_workflow.ps1                # Khởi động Portal và watcher Pilot/Final
+├── notebooks/
+│   └── Inference_Colab_Kaggle.ipynb      # Notebook chạy YOLO inference trên Colab/Kaggle GPU
+├── tests/                                # [KIỂM THỬ TỰ ĐỘNG] 22 file test_*.py + conftest.py + 2 script Node VM (503 passed)
+├── docs/                                 # [TÀI LIỆU & HƯỚNG DẪN] (9 file Markdown)
+├── deliverables/                         # [TÀI LIỆU BÀN GIAO] Word, PPTX và báo cáo tổng hợp
+├── artifacts/                            # [RUNTIME — KHÔNG COMMIT] Ảnh, nhãn, models, automation, runs
+├── Dockerfile, compose.yaml              # Container chạy Portal với user không đặc quyền
+├── .dockerignore, .gitignore             # Loại artifacts/credential/cache khỏi build context và Git
+├── pyproject.toml                        # Khai báo package Python (.[test], .[inference])
+├── LICENSE                               # Giấy phép MIT chính thức (test_p2_hygiene.py kiểm tra)
+├── START_HERE.txt                        # Điểm vào nhanh cho người vận hành & đánh giá
+└── README.md                             # Tài liệu tổng quan & hướng dẫn chạy nhanh
 ```
 
----
-
-## 2. Thư mục nào Chứa Yêu cầu của Bài & Tài liệu Báo cáo / Demo?
-
-| Hạng mục | Thư mục / File chính xác | Vai trò cụ thể |
-|---|---|---|
-| **Yêu cầu gốc của đề tài & phương pháp** | [`docs/protocol.md`](protocol.md) | Quy định 3 quy trình (`manual`, `ai_prelabel`, `ai_assisted`), chia 12/48 ảnh crossover, công thức IoU/mAP/correction/chi phí VND/bootstrap. |
-| **Checklist nghiệm thu gốc & mốc tiến độ** | [`docs/acceptance.md`](acceptance.md) | Bảng tiêu chí bàn giao gốc và lịch trình từ Pilot đến Final. |
-| **Quy tắc gán nhãn (khóa theo hash Final)** | [`docs/annotation-guide.md`](annotation-guide.md) | Định nghĩa 4 lớp chuẩn `car`, `truck`, `bus`, `pedestrian` và xử lý `rider`/xe buýt/che khuất. |
-| **Bằng chứng kiểm chứng & giới hạn khoa học** | [`docs/validation.md`](validation.md) | Ghi 17 test MVP ban đầu + cập nhật **383 passed**, sandbox CVAT **0.0 px**, kiểm tra allowlist và 5 phần chờ người thật. |
-| **Hướng dẫn nhanh cho Annotator** | [`docs/annotator-quickstart.md`](annotator-quickstart.md) | Hướng dẫn tác nghiệp AG-02 bằng chữ gọn cho `A1–A4`. |
-| **Tài liệu tham khảo nguồn** | [`docs/references.md`](references.md) | Liên kết chính thức tới paper BDD100K/KITTI, COCOeval, Ultralytics, CVAT, FastAPI. |
-| **Giấy phép (bản dịch báo cáo)** | [`docs/LICENSE_VI.md`](LICENSE_VI.md) (tham khảo từ [`../LICENSE`](../LICENSE)) | Dịch điều khoản MIT, Ultralytics AGPL-3.0 và dataset BDD100K/KITTI sang tiếng Việt. |
-| **Điểm vào nhanh & tổng quan repo** | [`../README.md`](../README.md), [`../START_HERE.txt`](../START_HERE.txt), [`docs/automation.md`](automation.md) | Toàn bộ đã viết bằng tiếng Việt, dùng trực tiếp khi hướng dẫn chạy demo hoặc đóng gói nộp bài. |
-| **Bộ Office tổng hợp & Slide thuyết trình** | Lưu **ngoài repo** tại thư mục cha (`../M49_Tong_Hop_Tai_Lieu_Du_An.docx` và `../M49_Presentation.pptx`) | Chứa bản Word tổng hợp full + 13 hình step-by-step và bộ 16 slide báo cáo/demo để repo `m49/` luôn gọn nhẹ. |
+Workflow CI nằm ở gốc repository: [`.github/workflows/ci.yml`](../.github/workflows/ci.yml).
 
 > [!WARNING]
-> - **`artifacts/automation/`** chứa file nhạy cảm trên máy vận hành (`.cvat-session.json`, `.team-credentials.json`, cookie/token); **tuyệt đối không đọc, in hoặc commit**.
-> - Các file thừa/trùng lặp và thư mục lịch sử cũ (`docs/planning/`, `docs/pytest-result.txt`, `package.json`, `SHA256SUMS.json`, bản trùng ở root) đã được lược bỏ để giữ repository tinh gọn, dễ bảo trì.
+> **`artifacts/automation/`** có thể chứa dữ liệu nhạy cảm trên máy vận hành (`.cvat-session.json`, `.team-credentials.json`, cookie/token); **tuyệt đối không đọc, in hoặc commit**.
 
 ---
 
-## 3. Nếu Tôi Muốn Sửa Backend (BE) thì Sửa ở Đâu?
+## 2. Bản đồ Tài liệu Nghiệp vụ & Hướng dẫn (`docs/`)
 
-Backend hoàn toàn dùng **Python 3.10+**, đặt trong **`src/annotabench/*.py`** (phần logic lõi & FastAPI) và **`tools/`** (script chạy nền / CLI vận hành).
-
-| Bạn muốn thay đổi điều gì ở Backend? | Mở đúng file này | Hàm / thành phần trọng tâm | Lệnh `pytest` kiểm tra lại ngay |
-|---|---|---|---|
-| **Sửa REST API, phân quyền RBAC (`A1–A4` vs `A5`), CSRF, khóa timing `409`, chế độ `--demo` hoặc đường dẫn tải ảnh** | `src/annotabench/api.py` | `middleware` RBAC, `is_demo_request()`, `automation_status()`, `record_timing()`, `confirm_reference_audit()`, `lock_final()`, `/runs*` | `.venv\Scripts\python.exe -m pytest tests/test_access.py tests/test_access_hardening.py tests/test_demo_and_prelabel_eval.py` |
-| **Sửa cách đăng nhập Portal qua CVAT, timeout phiên 4 giờ, chống brute-force hoặc allowlist role** | `src/annotabench/access.py` | `login()`, `identity()`, `valid_csrf()`, `members()` | `.venv\Scripts\python.exe -m pytest tests/test_access.py tests/test_access_hardening.py` |
-| **Sửa reverse proxy CVAT hoặc luật chặn tự đăng ký `/api/auth/register` (`L11`)** | `src/annotabench/cvat_gateway.py` | `public_origin()`, `rewrite_links()`, `proxy()` | `.venv\Scripts\python.exe -m pytest tests/test_cvat_gateway.py` |
-| **Sửa danh sách 4 lớp (`car`, `truck`, `bus`, `pedestrian`), hash SHA-256 hay kiểm tra dữ liệu đầu vào** *(không được nới lỏng check an toàn)* | `src/annotabench/data.py` | `CLASSES`, `digest()`, `file_hash()`, `validate()`, `import_coco()` | `.venv\Scripts\python.exe -m pytest tests/test_benchmark.py tests/test_p2_hygiene.py` |
-| **Sửa công thức tính Precision/Recall/F1/IoU, matching 1–1, COCO AP, `correction()` 2 pha hoặc `paired_bootstrap()`** | `src/annotabench/evaluation.py` | `iou()`, `match()`, `quality()`, `correction()`, `coco_ap()`, `paired_bootstrap()` | `.venv\Scripts\python.exe -m pytest tests/test_benchmark.py tests/test_correction.py` |
-| **Sửa lọc `BDD100K`, adapter `KITTI 2D` (`van_policy`, `DontCare`), chia block, chạy YOLO `infer`, lọc hai ngưỡng `cvat_seed_conf` hay `evaluate-prelabel`** | `src/annotabench/pipeline.py` | `prepare()`, `prepare_kitti()`, `assignments()`, `infer()`, `filter_predictions()`, `evaluate_run()`, `evaluate_prelabel()` | `.venv\Scripts\python.exe -m pytest tests/test_kitti.py tests/test_two_threshold.py tests/test_demo_and_prelabel_eval.py` |
-| **Sửa quy trình cập nhật nhãn tham chiếu giữ nguyên task/bài người & lịch sử diff** | `src/annotabench/references.py` | `manifest_hash()`, `archive_reference()`, `current_audit()`, `revise_reference()` | `.venv\Scripts\python.exe -m pytest tests/test_references.py` |
-| **Sửa giao tiếp CVAT REST, trạng thái Pilot/Final, chụp sớm `task_snapshots` hay kiểm tra khóa Final** | `src/annotabench/automation.py` | `CVAT`, `synchronize()`, `collect()`, `validate_seed_conf()`, `verify_final_lock()` | `.venv\Scripts\python.exe -m pytest tests/test_automation.py tests/test_c02d_workflow.py tests/test_c02e_collect.py tests/test_c02f_final_lock.py` |
-| **Thêm/sửa tham số dòng lệnh CLI (`python -m annotabench.cli ...`)** | `src/annotabench/cli.py` | `main()` (8 subcommand: `prepare`, `prepare-kitti`, `assign`, `infer`, `import-cvat`, `export-cvat`, `evaluate-prelabel`, `evaluate`) | `.venv\Scripts\python.exe -m pytest tests/test_two_threshold.py tests/test_kitti.py tests/test_demo_and_prelabel_eval.py` |
-| **Sửa máy chủ demo, watcher nền hoặc 3 công cụ hậu kiểm (`analyze_pilot`, `build_evidence`, `build_delivery`)** | `tools/serve.py`, `tools/watch_workflow.py`, `tools/analyze_pilot.py`, `tools/build_evidence.py`, `tools/build_delivery.py` | Từng script độc lập trong `tools/` | `.venv\Scripts\python.exe -m pytest tests/test_ops_tools.py tests/test_c02d_workflow.py tests/test_demo_and_prelabel_eval.py` |
-| **Thay đổi trọng số model, `conf` / `cvat_seed_conf`, đơn giá VND hoặc số lần bootstrap** *(chỉ đổi trước khi khóa Final)* | `configs/automation.json`, `configs/benchmark.json` | JSON cấu hình thuần | `.venv\Scripts\python.exe -m pytest -q` |
+| Hạng mục | File chính xác | Vai trò cụ thể |
+| --- | --- | --- |
+| **Phương pháp nghiên cứu & công thức** | [`docs/protocol.md`](protocol.md) | 3 quy trình, 5 lớp, 4 tầng, crossover 12/48 ảnh, matching/AP, 5 hành động HITL, Anchoring Bias, IAA, ClickHouse telemetry, Cost/ROI & downstream. |
+| **Checklist nghiệm thu & mốc tiến độ** | [`docs/acceptance.md`](acceptance.md) | Bảng tiêu chí bàn giao giữa năng lực phần mềm đã kiểm thử và phần thực nghiệm người thật. |
+| **Quy tắc gán nhãn (khóa SHA-256)** | [`docs/annotation-guide.md`](annotation-guide.md) | Định nghĩa 5 lớp chuẩn (`ID 1..5`), ánh xạ BDD100K/COCO/KITTI, 4 tầng `STRATA` và quy tắc vẽ bounding box. |
+| **Hướng dẫn nhanh Annotator & A5** | [`docs/annotator-quickstart.md`](annotator-quickstart.md) | Thao tác cho `A1–A4` (đăng nhập, Workflow, làm trên CVAT, đo timing tự động qua ClickHouse) và checklist vận hành cho `A5`. |
+| **Vận hành tự động hóa & công cụ** | [`docs/automation.md`](automation.md) | RBAC, Tailscale private access, watcher, C-02a–f, ClickHouse telemetry, 2 ngưỡng, downstream và công cụ hậu kiểm. |
+| **Biên bản kiểm chứng kỹ thuật** | [`docs/validation.md`](validation.md) | Lịch sử các mốc kiểm thử (`17` → `383` → **503 passed**), sandbox CVAT `0.0 px`, nhập dữ liệu `origin/main` và các hạng mục chưa kiểm chứng thực tế. |
+| **Tài liệu tham khảo gốc** | [`docs/references.md`](references.md) | Liên kết chính thức tới BDD100K, KITTI 2D, COCOeval, CVAT/Nuclio, Ultralytics, Colab/Kaggle, SciPy, FastAPI. |
+| **Giấy phép (bản dịch tham khảo)** | [`docs/LICENSE_VI.md`](LICENSE_VI.md) | Dịch MIT License & điều khoản bên thứ ba (`ultralytics` AGPL-3.0, `BDD100K`, `KITTI`); bản pháp lý gốc là [`../LICENSE`](../LICENSE). |
 
 ---
 
-## 4. Nếu Tôi Muốn Sửa Frontend (FE) thì Sửa ở Đâu?
+## 3. Điểm sửa Backend (BE)
 
-Frontend sử dụng kiến trúc **buildless (HTML + CSS + JavaScript thuần)** nằm hoàn toàn trong **`src/annotabench/static/`** và được FastAPI phục vụ trực tiếp ở cuối file `src/annotabench/api.py` (`app.mount("/", StaticFiles(directory=STATIC, html=True))`).
+Backend hoàn toàn dùng **Python 3.10+** trong `src/annotabench/*.py` và `tools/`:
 
-> [!TIP]
-> Khi sửa giao diện Frontend trong `src/annotabench/static/`, bạn **không cần cài đặt hay chạy `npm run build` / Webpack / Vite**. Chỉ cần tải lại trang trên trình duyệt (`Ctrl+F5` để xóa cache JS/CSS), sau đó chạy `.venv\Scripts\python.exe -m pytest -q` (cần có **Node.js** để 4 test JS kiểm tra DOM/VM không bị hỏng).
-
-| Màn hình / Tính năng Frontend muốn sửa | Mở đúng file này | Vai trò & lưu ý khi sửa | Lệnh `pytest` kiểm tra |
-|---|---|---|---|
-| **Dashboard phân tích (`/`): bảng KPI 3 quy trình, dòng `cvat_seed_conf`, `Speedup`, 2 biểu đồ thanh, bảng `by_timeofday`/annotator/block, nút tải JSON/CSV, vẽ canvas & lớp phủ TP/FP/FN** | `src/annotabench/static/index.html`<br>`src/annotabench/static/app.js` | Giữ đúng các `id` (`#run`, `#class`, `#metrics`, `#bars`, `#speed-summary`, `#time-bars`, `#correction-bars`, `#timeofday-body`, `#annotator-timing-body`, `#block-timing-body`, `#download`, `#download-csv`, `#image`, `#workflow`, `#gt`, `#error-mode`, `#canvas`, `#image-metrics`) vì `tests/dashboard_check.js` kiểm tra trực tiếp. | `.venv\Scripts\python.exe -m pytest tests/test_dashboard_ui.py` |
-| **Trang Workflow (`/workflow.html`): danh sách Bước 1 → Bước 2 cho `A1–A4`, cảnh báo watcher, link `Xem reference (A5)`, form `Xác nhận audit tham chiếu` và form `Khóa final` của `A5`** | `src/annotabench/static/workflow.html`<br>`src/annotabench/static/workflow.js` | `workflow.js` gọi `/automation/status`, tự poll mỗi 30 giây, giữ bản nháp `drafts` khi form đang nhập dở, và khóa các quyền quản trị theo role từ backend. | `.venv\Scripts\python.exe -m pytest tests/test_c02d_workflow.py tests/test_c02f_final_lock.py` |
-| **Trang Timer (`/timer.html` & block timer nhúng dưới Dashboard): đồng hồ hoạt động, khóa 1 tab 10s, auto-pause > 5 phút, khôi phục `localStorage`, xuất CSV & gửi `/automation/timings`** | `src/annotabench/static/timer.html`<br>`src/annotabench/static/timer.js`<br>`src/annotabench/static/timer-identity.js` | Giữ nguyên hằng `LOCK_TTL_MS=10000`, `SLEEP_GAP_MS=300000`, cơ chế khóa `#annotator` cho `A1–A4` và khóa nút Resume khi đã có `finishedRecord`; `tests/timer_hardening_check.js` kiểm tra trực tiếp logic này. | `.venv\Scripts\python.exe -m pytest tests/test_c02c_timing.py tests/test_access.py` |
-| **Trang Xem Tham chiếu chỉ đọc (`/reference.html`) dành riêng cho A5** | `src/annotabench/static/reference.html`<br>`src/annotabench/static/reference.js` | Hiển thị `Reference SHA256`, selector ảnh (gồm ảnh `0 bbox`) và vẽ bbox xanh lá trên `<canvas>` từ `/automation/reference/{split}`. | `.venv\Scripts\python.exe -m pytest tests/test_access_hardening.py` |
-| **Trang Đăng nhập (`/login.html`)** | `src/annotabench/static/login.html`<br>`src/annotabench/static/login.js` | Gửi `POST /auth/login`, xóa trắng `#password` ngay sau phản hồi và chuyển hướng tới `/workflow.html`. | `.venv\Scripts\python.exe -m pytest tests/test_access.py tests/test_access_hardening.py` |
-| **Lớp bảo vệ phiên & CSRF dùng chung cho mọi trang sau đăng nhập** | `src/annotabench/static/auth.js` | Kiểm tra `/auth/me`, ẩn phần tử `[data-manager]` nếu không phải `A5`, chặn mất dữ liệu timer chưa lưu khi 401 hoặc bấm Đăng xuất, tự chèn header `X-M49-CSRF` cho `POST`/`PUT`/`DELETE`. | `.venv\Scripts\python.exe -m pytest tests/test_access_hardening.py` |
-| **Màu sắc, font chữ, khoảng cách, bảng, biểu đồ thanh, màu TP/FP/FN dùng chung toàn bộ Portal** | `src/annotabench/static/style.css` | CSS biến chuẩn (`--ink`, `--accent`, `.legend-tp`, `.legend-fp`, `.legend-fn`...); chỉnh một nơi sẽ áp dụng cho mọi trang. | `.venv\Scripts\python.exe -m pytest tests/test_dashboard_ui.py` |
+| Muốn thay đổi gì ở Backend? | Mở đúng file này | Thành phần trọng tâm | Lệnh `pytest` kiểm tra lại |
+| --- | --- | --- | --- |
+| **REST API, RBAC (`A1–A4` vs `A5`), CSRF, khóa timing `409`, `--demo`, `--local-review`, sync telemetry, `/runs*`** | `src/annotabench/api.py` | `access_control()`, `is_demo_request()`, `is_local_review_request()`, `automation_status()`, `sync_telemetry()`, `confirm_reference_audit()`, `lock_final()`, `detail()` | `.\.venv\Scripts\python.exe -m pytest tests/test_access.py tests/test_access_hardening.py tests/test_telemetry_api.py tests/test_demo_and_prelabel_eval.py tests/test_import_from_main.py` |
+| **Đăng nhập Portal qua CVAT, timeout 4h, brute-force limit, allowlist role** | `src/annotabench/access.py` | `login()`, `identity()`, `valid_csrf()`, `members()` | `.\.venv\Scripts\python.exe -m pytest tests/test_access.py tests/test_access_hardening.py` |
+| **Reverse proxy CVAT & chặn tự đăng ký `/api/auth/register`** | `src/annotabench/cvat_gateway.py` | `public_origin()`, `rewrite_links()`, `proxy()` | `.\.venv\Scripts\python.exe -m pytest tests/test_cvat_gateway.py` |
+| **Taxonomy 5 lớp, 4 tầng `STRATA`, hash SHA-256, `validate()`** *(không nới lỏng check an toàn)* | `src/annotabench/data.py` | `CLASSES`, `STRATA`, `classify_stratum()`, `digest()`, `file_hash()`, `validate()`, `import_coco()` | `.\.venv\Scripts\python.exe -m pytest tests/test_core_unified.py tests/test_benchmark.py tests/test_p2_hygiene.py` |
+| **Matching 1–1, F1/IoU, COCO AP, 5 hành động HITL, Anchoring Bias, IAA, bootstrap** | `src/annotabench/evaluation.py` | `iou()`, `match()`, `quality()`, `correction()`, `correction_box_actions()`, `anchoring_bias()`, `inter_annotator_agreement()`, `coco_ap()`, `paired_bootstrap()` | `.\.venv\Scripts\python.exe -m pytest tests/test_benchmark.py tests/test_correction.py tests/test_core_unified.py` |
+| **Chuẩn bị BDD100K/KITTI, assignments, infer, 2 ngưỡng, `evaluate_run()`, `evaluate_prelabel()`** | `src/annotabench/pipeline.py` | `prepare()`, `prepare_kitti()`, `assignments()`, `infer()`, `filter_predictions()`, `evaluate_run()`, `evaluate_prelabel()` | `.\.venv\Scripts\python.exe -m pytest tests/test_kitti.py tests/test_two_threshold.py tests/test_demo_and_prelabel_eval.py` |
+| **Xuất YOLO chống rò rỉ train/val & runner multi-seed** | `src/annotabench/downstream.py` | `export_yolo_dataset()`, `run_downstream_benchmark()`, `_check_overlap()` | `.\.venv\Scripts\python.exe -m pytest tests/test_downstream_nuclio.py` |
+| **Revision nhãn tham chiếu giữ task/bài người & lịch sử diff** | `src/annotabench/references.py` | `manifest_hash()`, `archive_reference()`, `current_audit()`, `revise_reference()` | `.\.venv\Scripts\python.exe -m pytest tests/test_references.py` |
+| **CVAT REST, ClickHouse events parser/sync ghi `timings.csv`, early `task_snapshots`, `verify_final_lock()`** | `src/annotabench/automation.py` | `CVAT`, `parse_cvat_events_csv()`, `fetch_cvat_telemetry()`, `sync_cvat_telemetry()`, `synchronize()`, `collect()`, `validate_seed_conf()`, `verify_final_lock()` | `.\.venv\Scripts\python.exe -m pytest tests/test_automation.py tests/test_c02c_timing.py tests/test_c02d_workflow.py tests/test_c02e_collect.py tests/test_c02f_final_lock.py tests/test_telemetry_api.py` |
+| **CLI 10 subcommand (`python -m annotabench.cli ...`)** | `src/annotabench/cli.py` | `main()` (`prepare`, `prepare-kitti`, `assign`, `infer`, `import-cvat`, `export-cvat`, `evaluate-prelabel`, `evaluate`, `downstream-export`, `downstream-train`) | `.\.venv\Scripts\python.exe -m pytest tests/test_two_threshold.py tests/test_kitti.py tests/test_telemetry_api.py` |
+| **Hàm Nuclio prelabel 5 lớp trên CVAT** | `nuclio-yolo-coco-bdd5/main.py`, `function.yaml` | `COCO_TO_BDD5`, `init_context()`, `handler()` | `.\.venv\Scripts\python.exe -m pytest tests/test_downstream_nuclio.py` |
+| **Máy chủ demo, watcher & công cụ hậu kiểm** | `tools/serve.py`, `tools/watch_workflow.py`, `tools/analyze_pilot.py`, `tools/build_evidence.py`, `tools/build_delivery.py` | Từng script độc lập trong `tools/` | `.\.venv\Scripts\python.exe -m pytest tests/test_ops_tools.py tests/test_c02d_workflow.py tests/test_demo_and_prelabel_eval.py` |
+| **Trọng số, ngưỡng `conf`/`cvat_seed_conf`, đơn giá VND, bootstrap** *(chỉ đổi trước khi khóa Final)* | `configs/automation.json`, `configs/benchmark.json` | JSON cấu hình thuần | `.\.venv\Scripts\python.exe -m pytest -q` |
 
 ---
 
-## 5. Rà soát Ngôn ngữ Tài liệu Phục vụ Báo cáo & Demo
+## 4. Điểm sửa Frontend (FE)
 
-Qua kiểm tra toàn bộ repository (và bộ tài liệu bàn giao ở thư mục cha `M49_Full_Delivery/`), hiện trạng ngôn ngữ như sau:
-1. **Đã hoàn toàn bằng tiếng Việt trong repo:** `README.md`, `START_HERE.txt`, `docs/protocol.md`, `docs/acceptance.md`, `docs/annotation-guide.md`, `docs/annotator-quickstart.md`, `docs/automation.md`, `docs/validation.md`, `docs/references.md`, `notebooks/Inference_Colab_Kaggle.ipynb`, `docs/PROJECT_STRUCTURE_BE_FE.md`.
-2. **Đã tạo bản dịch tiếng Việt tham khảo:** [`docs/LICENSE_VI.md`](LICENSE_VI.md) dịch đầy đủ giấy phép MIT & điều khoản bên thứ ba (`ultralytics` AGPL-3.0, `BDD100K`, `KITTI`), giữ nguyên [`LICENSE`](../LICENSE) bản tiếng Anh để không làm gãy kiểm tra pháp lý/CI (`test_p2_hygiene.py`).
-3. **Tài liệu Office tổng hợp & thuyết trình lưu ngoài repo (`../`):**
-   - `../M49_Tong_Hop_Tai_Lieu_Du_An.docx`: gộp toàn bộ tài liệu kỹ thuật, cấu trúc BE/FE, hướng dẫn A1–A5 kèm **13 hình step-by-step**, đề cương demo và bản dịch giấy phép.
-   - `../M49_Presentation.pptx`: bộ 16 slide thuyết trình 16:9 kèm Speaker Notes tiếng Việt.
+Frontend dùng kiến trúc **buildless (HTML + CSS + JavaScript thuần)** trong `src/annotabench/static/`, được FastAPI mount trực tiếp ở cuối `src/annotabench/api.py`. Khi chỉnh sửa không cần bước build (`npm` / `Vite`), chỉ cần tải lại trình duyệt (`Ctrl+F5`) và chạy `pytest -q` (yêu cầu **Node.js** cho 2 test VM).
+
+| Màn hình / Tính năng Frontend | File cần mở | Thành phần & lưu ý khi sửa | Lệnh `pytest` kiểm tra |
+| --- | --- | --- | --- |
+| **Dashboard A5 (`/`): 3 tab (`#tab-btn-dashboard`, `#tab-btn-inspector`, `#tab-btn-cost`), strip KPI/research, 4 tầng stratum, lọc theo thành viên (`#annotator-filter`), 5 hành động HITL, so sánh 2 workflow, lớp phủ TP/FP/FN, giả lập ROI (`#roi-section`), xuất JSON/CSV** | `src/annotabench/static/index.html`<br>`src/annotabench/static/app.js` | Giữ nguyên các ID DOM được `tests/dashboard_check.js` và `tests/test_dashboard_ui.py` kiểm tra (`#kpi-cards`, `#research-strip`, `#stratum-section`, `#annotator-filter`, `#action-stacked-bars`, `#roi-section`, `#viewer`, `#compare-pane`, `#action-mode`, `#canvas`, `#canvas-compare`, `#download-csv`). | `.\.venv\Scripts\python.exe -m pytest tests/test_dashboard_ui.py` |
+| **Trang Quy trình (`/workflow.html`): Bước 1 → Bước 2 (`Mở CVAT`) cho `A1–A4`; cảnh báo watcher, bảng thời gian ClickHouse CVAT (`#telemetry-panel-*`), xem reference, form audit & khóa Final cho `A5`** | `src/annotabench/static/workflow.html`<br>`src/annotabench/static/workflow.js` | `workflow.js` poll `/automation/status` mỗi 30 giây, giữ bản nháp `drafts` khi form đang focus và ẩn/hiện panel theo dữ liệu từ backend. | `.\.venv\Scripts\python.exe -m pytest tests/test_c02d_workflow.py tests/test_c02f_final_lock.py tests/test_telemetry_api.py` |
+| **Trang Ground truth (`/reference.html?split=pilot|final`) dành cho A5** | `src/annotabench/static/reference.html`<br>`src/annotabench/static/reference.js` | Tải COCO JSON bằng `POST /automation/reference/{split}`, kiểm tra phiên bản/hash, ghi chú nguồn và soi bbox. Máy chủ giới hạn request 20 MiB; audit xác nhận riêng tại Workflow. | `.\.venv\Scripts\python.exe -m pytest tests/test_access.py tests/test_dashboard_ui.py` |
+| **Trang Phân quyền (`/members.html`) dành cho A5** | `src/annotabench/static/members.html`<br>`src/annotabench/static/members.js` | Đọc/lưu allowlist qua `/admin/members`, chống ghi đè phiên bản cũ, giữ A5 hiện tại; đổi quyền thu hồi phiên, mỗi A1–A4 gắn một tài khoản. | `.\.venv\Scripts\python.exe -m pytest tests/test_access.py` |
+| **Trang Đăng nhập (`/login.html`)** | `src/annotabench/static/login.html`<br>`src/annotabench/static/login.js` | Gửi `POST /auth/login`, xóa `#password` sau phản hồi và chuyển tới `/workflow.html`. | `.\.venv\Scripts\python.exe -m pytest tests/test_access.py tests/test_access_hardening.py` |
+| **Bảo vệ phiên, theme & CSRF dùng chung** | `src/annotabench/static/auth.js` | Khởi tạo theme `cobalt`/`dusk` từ `localStorage`, kiểm tra `/auth/me`, ẩn `[data-manager]` khi khác `A5`, giữ trang với `#session-expired` khi 401 ở yêu cầu ghi và tự gắn `X-M49-CSRF`. | `.\.venv\Scripts\python.exe -m pytest tests/test_access_hardening.py` |
+| **Hệ thống giao diện Cobalt / Dusk (`style.css`)** | `src/annotabench/static/style.css` | Biến CSS cho theme sáng Cobalt & tối Dusk, topbar, key tray, bảng ledger, đồ thị thanh và legend TP/FP/FN. | `.\.venv\Scripts\python.exe -m pytest tests/test_dashboard_ui.py` |

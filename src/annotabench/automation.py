@@ -9,6 +9,7 @@ import io
 import json
 import math
 import os
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -18,19 +19,39 @@ import zipfile
 from pathlib import Path
 
 from .data import CLASSES, digest, file_hash, import_coco, read_json, validate, write_json
-from .references import manifest_hash, archive_reference, current_audit
+from .references import manifest_hash, archive_reference, current_audit, evaluated_status, split_writer
 
 
 # Ghi tệp tạm rồi thay thế để người đọc không thấy JSON mới ghi dở.
 def atomic_json(path, value):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(path.suffix + ".tmp")
-    write_json(temporary, value)
-    temporary.replace(path)
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=path.parent, prefix=path.name + ".", suffix=".tmp", delete=False) as stream:
+            temporary = Path(stream.name)
+        write_json(temporary, value)
+        for attempt in range(6):
+            try:
+                temporary.replace(path)
+                break
+            except PermissionError:
+                # Windows may briefly hold a destination during another replace/read.
+                if os.name != "nt" or attempt == 5:
+                    raise
+                time.sleep(.01 * (attempt + 1))
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
 
 
 # REST client kiểm tra origin nhằm bảo vệ credential khi gửi yêu cầu.
+class CVATRequestError(RuntimeError):
+    def __init__(self, status_code, message):
+        self.status_code = status_code
+        super().__init__(message)
+
+
 class CVAT:
     # Nạp xác thực; credential từ tệp phải khớp origin cấu hình.
     def __init__(self, url, credentials=None):
@@ -46,10 +67,15 @@ class CVAT:
 
     # Gửi JSON/multipart; kiểm tra tiền tố origin trước khi gắn header xác thực.
     def request(self, method, path, data=None, files=None, raw=False):
+        if self.url == "http://host.docker.internal:8080" and path.startswith("http://localhost:8080/"):
+            path = path[len("http://localhost:8080"):]
         url = path if path.startswith(self.url + "/") else self.url + path
         if not url.startswith(self.url + "/"):
             raise ValueError("Refusing to send CVAT credentials to another origin")
         headers = dict(self.headers)
+        # Default CVAT Traefik matches Host=localhost even across a Docker bridge.
+        if self.url == "http://host.docker.internal:8080":
+            headers["Host"] = "localhost:8080"
         body = None
         if files:
             boundary = "m49-" + uuid.uuid4().hex
@@ -70,7 +96,7 @@ class CVAT:
                 content = response.read()
         except urllib.error.HTTPError as error:
             message = error.read().decode(errors="replace")[:1000]
-            raise RuntimeError(f"CVAT {method} {path}: HTTP {error.code}: {message}") from None
+            raise CVATRequestError(error.code, f"CVAT {method} {path}: HTTP {error.code}: {message}") from None
         return content if raw else (json.loads(content) if content else {})
 
     # Gom các trang CVAT, hỗ trợ cả endpoint trả danh sách trực tiếp.
@@ -98,7 +124,162 @@ class CVAT:
         raise TimeoutError("CVAT request still running; rerun to resume")
 
 
-# Tạo block theo người/workflow, yêu cầu đúng tập ảnh và không lặp người trên cùng ảnh.
+def _assigned_event(row, assignee):
+    """Prefer stable CVAT IDs. Never count anonymous or unassigned events."""
+    if isinstance(assignee, str):
+        assignee = {"username": assignee}
+    if not isinstance(assignee, dict) or not assignee:
+        return False
+    uid = str(row.get("user_id") or "").strip()
+    if uid and assignee.get("id") is not None:
+        return uid == str(assignee["id"])
+    name = row.get("user_name") or row.get("username")
+    return bool(name and name == assignee.get("username"))
+
+
+def parse_cvat_events_csv(csv_text, task_id, job_ranges, idle_cutoff_sec=60.0):
+    """Estimate active time between events without attributing long idle gaps."""
+    if (isinstance(idle_cutoff_sec, bool) or not isinstance(idle_cutoff_sec, (int, float))
+            or not math.isfinite(idle_cutoff_sec) or idle_cutoff_sec <= 0):
+        raise ValueError("idle_cutoff_sec must be finite and positive")
+    events = {}
+    for row in csv.DictReader(io.StringIO(csv_text)):
+        if str(row.get("task_id") or "") != str(task_id):
+            continue
+        try:
+            jid = int(row.get("job_id") or "")
+            if jid not in job_ranges or not _assigned_event(row, job_ranges[jid][2]):
+                continue
+            timestamp = datetime.fromisoformat(row["timestamp"].replace("Z", "+00:00"))
+            if timestamp.tzinfo is None:
+                timestamp = timestamp.replace(tzinfo=timezone.utc)
+        except (ValueError, TypeError, KeyError):
+            continue
+        events.setdefault(jid, []).append((timestamp, row))
+    per_job_sec = {jid: 0.0 for jid in job_ranges}
+    per_job_wall = {jid: 0.0 for jid in job_ranges}
+    per_frame_sec = {}
+    idle_gaps_skipped = 0
+    for jid, records in events.items():
+        records.sort(key=lambda item: item[0])
+        if len(records) >= 2:
+            per_job_wall[jid] = max(0.0, (records[-1][0] - records[0][0]).total_seconds())
+        start, stop, _ = job_ranges[jid]
+        cur_frame = start
+        for index, (timestamp, row) in enumerate(records):
+            if row.get("scope") == "change:frame":
+                try:
+                    target = json.loads(row.get("payload") or "{}")["to"]
+                    if isinstance(target, int) and not isinstance(target, bool) and start <= target <= stop:
+                        cur_frame = target
+                except (ValueError, TypeError, KeyError):
+                    pass
+            if index + 1 == len(records):
+                continue
+            delta = (records[index + 1][0] - timestamp).total_seconds()
+            if 0 < delta <= idle_cutoff_sec:
+                per_job_sec[jid] += delta
+                per_frame_sec[cur_frame] = per_frame_sec.get(cur_frame, 0.0) + delta
+            elif delta > idle_cutoff_sec:
+                idle_gaps_skipped += 1
+    total_sec = round(sum(per_job_sec.values()), 2)
+    wall_sec = max(total_sec, round(sum(per_job_wall.values()), 2))
+    return dict(total_sec=total_sec,
+                wall_sec=wall_sec,
+                per_job_sec={k: round(v, 2) for k, v in per_job_sec.items()},
+                per_frame_sec={k: round(v, 2) for k, v in per_frame_sec.items()},
+                idle_gaps_skipped=idle_gaps_skipped, idle_cutoff_sec=float(idle_cutoff_sec))
+
+
+def fetch_cvat_telemetry(client, task_id, idle_cutoff_sec=60.0, expected_user_id=None):
+    jobs = client.list(f"/api/jobs?task_id={task_id}&page_size=100")
+    job_ranges = {int(j["id"]): (int(j["start_frame"]), int(j["stop_frame"]),
+                  j.get("assignee")) for j in jobs}
+    if expected_user_id is not None and any(
+        (owner or {}).get("id") != expected_user_id for _, _, owner in job_ranges.values()
+    ):
+        raise ValueError("Job assignee differs from the enrolled annotator")
+    job_states = {int(j["id"]): str(j.get("state", "new")) for j in jobs}
+    response = client.request("POST", f"/api/events/export?task_id={task_id}")
+    if not response.get("rq_id"):
+        raise RuntimeError("CVAT events/export is unsupported or returned no request id")
+    ready = client.wait(response["rq_id"])
+    if not ready.get("result_url"):
+        raise RuntimeError("CVAT events export returned no result_url")
+    raw = client.request("GET", ready["result_url"], raw=True)
+    csv_text = raw.decode("utf-8-sig")
+    fields = csv.DictReader(io.StringIO(csv_text)).fieldnames or []
+    if not {"user_id", "user_name", "username"}.intersection(fields):
+        raise RuntimeError("CVAT event export lacks user identity; existing timings preserved")
+    result = parse_cvat_events_csv(csv_text, task_id, job_ranges, idle_cutoff_sec)
+    return dict(result, job_states=job_states)
+
+
+def sync_cvat_telemetry(client, split_folder, idle_cutoff_sec=60.0):
+    folder = Path(split_folder)
+    state_path = folder / "state.json"
+    if not state_path.is_file() or not (tasks := read_json(state_path).get("tasks")):
+        raise ValueError("Split tasks not synchronized yet")
+    status_path = folder / "status.json"
+    if status_path.is_file() and read_json(status_path).get("status") == "evaluated":
+        raise ValueError("Timing is locked after split evaluation; existing timings preserved")
+    blocks = []
+    timing_rows = []
+    from .access import members, enrollment_configured
+    enrolled = {u["role"]: u["id"] for u in members().values()}
+    for task in tasks.values():
+        expected = enrolled.get(task.get("annotator"))
+        if enrollment_configured() and expected is None:
+            raise ValueError("No enrolled annotator for telemetry")
+        telem = fetch_cvat_telemetry(client, task["id"], idle_cutoff_sec, expected)
+        block = task["block"]
+        active_sec = round(float(telem["total_sec"]), 2)
+        wall_sec = max(active_sec, round(float(telem.get("wall_sec", active_sec)), 2))
+        job_states = {str(jid): state for jid, state in sorted(telem["job_states"].items())}
+        if not job_states:
+            job_status = "unknown"
+        elif len(job_states) == 1:
+            job_status = next(iter(job_states.values()))
+        else:
+            job_status = ", ".join(f"#{jid}:{state}" for jid, state in sorted(telem["job_states"].items()))
+        all_completed = bool(job_states) and all(st == "completed" for st in job_states.values())
+        recorded = bool(all_completed and active_sec > 0 and task.get("annotator") and task.get("workflow") and block
+                        and all(seconds > 0 for seconds in telem.get("per_job_sec", {}).values()))
+        blocks.append(dict(
+            block=block, annotator=task.get("annotator"), workflow=task.get("workflow"),
+            task_id=task["id"], clickhouse_seconds=active_sec, wall_seconds=wall_sec,
+            job_status=job_status, job_states=job_states,
+            idle_gaps_skipped=telem["idle_gaps_skipped"],
+            recorded_to_timings=recorded,
+        ))
+        if recorded:
+            timing_rows.append(dict(
+                session_id=str(uuid.uuid5(uuid.NAMESPACE_URL, f"cvat:{task['id']}:{block}")),
+                annotator=task["annotator"], workflow=task["workflow"], block=block,
+                active_seconds=active_sec, wall_seconds=wall_sec,
+            ))
+    if timing_rows or (folder / "timings.csv").exists():
+        timing_rows.sort(key=lambda r: (r["annotator"], r["workflow"], r["block"]))
+        fields = ["session_id", "annotator", "workflow", "block", "active_seconds", "wall_seconds"]
+        tmp_csv = folder / "timings.csv.tmp"
+        with tmp_csv.open("w", encoding="utf-8", newline="") as target:
+            writer = csv.DictWriter(target, fieldnames=fields)
+            writer.writeheader()
+            writer.writerows(timing_rows)
+        tmp_csv.replace(folder / "timings.csv")
+    result = dict(
+        synced_at=datetime.now(timezone.utc).isoformat(),
+        idle_cutoff_sec=float(idle_cutoff_sec),
+        synced_tasks=len(blocks),
+        recorded_blocks=len(timing_rows),
+        timing_source="cvat_clickhouse",
+        event_filter="job_assignee",
+        blocks=blocks,
+    )
+    atomic_json(folder / "telemetry.json", result)
+    return result
+
+
 def task_plan(reference, assignment, split):
     validate(reference)
     rows = assignment["assignments"]
@@ -128,7 +309,7 @@ def cvat_shapes(prediction, frames, labels, images):
         raise ValueError("CVAT filenames do not match planned images")
     label_ids = {label["name"]: label["id"] for label in labels}
     if set(label_ids) != set(CLASSES):
-        raise ValueError("CVAT taxonomy must match exactly four benchmark classes")
+        raise ValueError("CVAT taxonomy must match exactly five benchmark classes")
     shapes = []
     for annotation in prediction["annotations"]:
         image = by_id.get(annotation["image_id"])
@@ -438,10 +619,9 @@ def verify_final_lock(lock_path, config, reference, assignments_path,
         ("final_assignments_sha256", assignments_path, lambda p: digest(read_json(p))),
         ("annotation_guide_sha256", guide_path, file_hash),
     ):
-        if lock.get(key) is not None:
-            if not Path(path).is_file() or hasher(path) != lock[key]:
-                raise ValueError(f"Final lock {key} mismatch or file missing")
-    if lock.get("final_manifest_sha256") is not None and manifest_hash(reference) != lock["final_manifest_sha256"]:
+        if not lock.get(key) or not Path(path).is_file() or hasher(path) != lock[key]:
+            raise ValueError(f"Final lock {key} mismatch or file missing")
+    if manifest_hash(reference) != lock.get("final_manifest_sha256"):
         raise ValueError("Final lock image manifest mismatch")
 
 
@@ -449,17 +629,34 @@ def verify_final_lock(lock_path, config, reference, assignments_path,
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--split", choices=["pilot", "final"], default="pilot")
-    parser.add_argument("--step", choices=["plan", "infer", "sync", "collect", "evaluate", "all"], default="all")
+    parser.add_argument("--step", choices=["plan", "infer", "sync", "collect", "telemetry", "evaluate", "all"], default="all")
     parser.add_argument("--url", default="http://localhost:8080")
     parser.add_argument("--config", default="configs/automation.json")
     parser.add_argument("--credentials", default="artifacts/automation/.cvat-session.json")
     args = parser.parse_args()
+    root = Path("artifacts/automation") / args.split
+    with split_writer(root):
+        if status := evaluated_status(root):
+            if args.step == "telemetry":
+                raise ValueError("Timing is locked after split evaluation; existing timings preserved")
+            # Preserve integrity diagnostics without resuming a finished experiment.
+            run = Path(status.get("run") or "") / "result.json"
+            if run.is_file():
+                seed_hash = read_json(run).get("provenance", {}).get("prelabel_seed")
+                seed_file = root / "ai_prelabel_seed.json"
+                if seed_hash and (not seed_file.is_file() or digest(read_json(seed_file)) != seed_hash):
+                    raise ValueError("Seeded prelabel snapshot changed; create a new experiment")
+            print(json.dumps(status))
+            return
+        _run(args, root)
+
+
+def _run(args, root):
     config = read_json(args.config)
     seed_conf = validate_seed_conf(config.get("inference", {}))
     reference = validate(read_json(f"artifacts/data/{args.split}.reference.json"))
     assignments_path = "artifacts/data/assignments.json" if args.split == "final" else "artifacts/data/pilot.assignments.json"
     plan = task_plan(reference, read_json(assignments_path), args.split)
-    root = Path("artifacts/automation") / args.split
     root.mkdir(parents=True, exist_ok=True)
     archive_reference(root, reference)
     atomic_json(root / "plan.json", plan)
@@ -515,6 +712,9 @@ def main():
             saved = state["tasks"][spec["key"]]
             writer.writerow({k: saved[k] for k in writer.fieldnames})
     temporary_worklist.replace(root / "worklist.csv")
+    if args.step == "telemetry":
+        print(json.dumps(sync_cvat_telemetry(client, root), indent=2))
+        return
     if args.step in ("collect", "evaluate", "all"):
         status.update(collect(client, reference, plan, state, root / "submissions"))
     if args.step in ("evaluate", "all") and status["status"] == "human_submissions_collected":
@@ -523,21 +723,29 @@ def main():
         audit_record = current_audit(root, reference)
         if audit_record is None:
             status.update(status="waiting_for_reference_audit", required=str(audit), reference_sha256=digest(reference))
-        elif missing := missing_timing_blocks(timings, plan):
-            status.update(status="waiting_for_measured_timings", required=str(timings),
-                          missing_blocks=missing)
         else:
-            from .pipeline import evaluate_run, timing_breakdown
-            evaluation_config = dict(read_json("configs/benchmark.json"), reference_audit_confirmed=True, automation_audit=audit_record)
-            if seed_conf is not None:
-                evaluation_config["cvat_seed_conf"] = seed_conf
-            predictions = {name: read_json(root / "submissions" / f"{name}.json") for name in ("manual", "ai_assisted")}
-            predictions["ai_prelabel"] = read_json(output)
-            run = evaluate_run(reference, predictions, "artifacts/runs", evaluation_config,
-                               measured_timings(timings, plan), read_json(str(output) + ".metadata.json"),
-                               timing_details=timing_breakdown(timings),
-                               **({"prelabel_seed": seed_prediction} if seed_prediction is not None else {}))
-            status.update(status="evaluated", run=str(run))
+            missing = missing_timing_blocks(timings, plan)
+            if missing and args.step == "all":
+                try:
+                    sync_cvat_telemetry(client, root)
+                except (RuntimeError, OSError) as error:
+                    print(f"CVAT telemetry sync unavailable: {error}", flush=True)
+                missing = missing_timing_blocks(timings, plan)
+            if missing:
+                status.update(status="waiting_for_measured_timings", required=str(timings),
+                              missing_blocks=missing)
+            else:
+                from .pipeline import evaluate_run, timing_breakdown
+                evaluation_config = dict(read_json("configs/benchmark.json"), reference_audit_confirmed=True, automation_audit=audit_record)
+                if seed_conf is not None:
+                    evaluation_config["cvat_seed_conf"] = seed_conf
+                predictions = {name: read_json(root / "submissions" / f"{name}.json") for name in ("manual", "ai_assisted")}
+                predictions["ai_prelabel"] = read_json(output)
+                run = evaluate_run(reference, predictions, "artifacts/runs", evaluation_config,
+                                   measured_timings(timings, plan), read_json(str(output) + ".metadata.json"),
+                                   timing_details=timing_breakdown(timings),
+                                   **({"prelabel_seed": seed_prediction} if seed_prediction is not None else {}))
+                status.update(status="evaluated", run=str(run))
     atomic_json(root / "status.json", status)
     print(json.dumps(status, indent=2))
 

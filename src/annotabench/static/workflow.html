@@ -1,20 +1,24 @@
 <!doctype html>
-<!-- Theo dõi thu bài: hướng dẫn chung và vùng động chứa Pilot/Final, task CVAT, timer cùng biểu mẫu xác nhận. -->
+<!-- Theo dõi thu bài: hướng dẫn chung và vùng động chứa Pilot/Final, task CVAT, đồng bộ thời gian ClickHouse cùng biểu mẫu xác nhận. -->
 <html lang="vi">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>M49 · Quy trình CVAT</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" /><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin /><link href="https://fonts.googleapis.com/css2?family=Familjen+Grotesk:wght@500;600&family=IBM+Plex+Sans:wght@400;500&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
     <link rel="stylesheet" href="/style.css" />
   </head>
   <body>
-    <header>
-      <a href="/workflow.html">
+    <header class="topbar"><div class="topbar-inner">
+      <a class="brand" href="/workflow.html">
         AnnotaBench
         <span>M49 · QUY TRÌNH CVAT</span>
       </a>
       <nav>
         <a href="/" data-manager>Benchmark</a>
+        <a href="/reference.html?split=pilot" data-manager>Ground truth Pilot</a>
+        <a href="/reference.html?split=final" data-manager>Ground truth Final</a>
+        <a href="/members.html" data-manager>Phân quyền</a>
         <a
           data-cvat
           href="http://localhost:8080/tasks"
@@ -24,15 +28,16 @@
           CVAT
         </a>
       </nav>
-    </header>
+    </div></header>
     <main>
-      <div class="intro">
+      <div class="intro cut-panel panel-pad">
         <p class="eyebrow">THEO DÕI THU BÀI</p>
-        <h1>Gán nhãn và đo thời gian.</h1>
+        <h1>Gán nhãn trên CVAT.</h1>
         <p>
-          Mở timer theo đúng block, sau đó mở job CVAT. Tạm dừng timer khi nghỉ.
-          Hoàn tất job sau khi đã kiểm tra toàn bộ ảnh, kể cả ảnh không có đối
-          tượng.
+          Mở đúng block theo thứ tự Bước 1 → Bước 2 trên CVAT. Thời gian thao
+          tác được đồng bộ tự động từ log sự kiện CVAT (ClickHouse), không cần
+          bật timer thủ công. Hoàn tất job sau khi đã kiểm tra toàn bộ ảnh, kể cả
+          ảnh không có đối tượng.
         </p>
         <p>
           Manual bắt đầu từ ảnh trống; assisted bắt đầu từ snapshot AI. Tham
