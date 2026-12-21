@@ -1,5 +1,7 @@
 # So sánh AI-prelabel qua các tình huống BDD100K
 
+> **Lưu trữ lịch sử (giai đoạn v1.0):** Tài liệu này lưu lại báo cáo đánh giá AI-only giai đoạn **v1.0** (mô hình 4 lớp `car`/`truck`/`bus`/`pedestrian` và quy trình Timer web cũ), không phản ánh phiên bản hiện hành của M49 (taxonomy 5 lớp × 4 tầng + ClickHouse telemetry CVAT). Xem tài liệu hiện hành tại [`deliverables/README.md`](../README.md).
+
 YOLO11n thật trên CPU, Python 3.15; conf=0.05, NMS IoU=0.7, imgsz=640, seed=17. Tất cả tham chiếu là nhãn nguồn legacy 2018 chưa được A5 audit: `reference_audit_confirmed = false`. Đây là kết quả AI-only, không đại diện công người, thời gian sửa nhãn hoặc hiệu quả AI-assisted.
 
 | Tập | Ảnh | GT | car/truck/bus/pedestrian | CPU s/ảnh | P @.05 | R @.05 | F1 @.05 | AP50 | mAP .50:.95 | cvat_seed_conf* | Giảm hộp* | F1 đỉnh* | R người <32px @.05 (TP/GT) |

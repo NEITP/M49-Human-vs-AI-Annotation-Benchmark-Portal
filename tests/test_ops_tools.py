@@ -300,8 +300,8 @@ def test_repo_delivery_clean(tmp_path):
     with zipfile.ZipFile(tmp_path / "repo-check.zip") as archive:
         names = set(archive.namelist())
         assert {".github/workflows/ci.yml", "nuclio-yolo-coco-bdd5/main.py",
-                "nuclio-yolo-coco-bdd5/function.yaml",
-                "pyproject.toml"} <= names
+                "nuclio-yolo-coco-bdd5/function.yaml", "deliverables/dac-ta-he-thong.md",
+                "deliverables/so-do-kien-truc.svg", "pyproject.toml"} <= names
         assert not any(name.endswith(".pt") for name in names)
 
 

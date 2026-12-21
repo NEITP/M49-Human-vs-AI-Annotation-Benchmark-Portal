@@ -1,5 +1,7 @@
 # Phân công M49 — A1 đến A4
 
+> **Lưu trữ lịch sử (giai đoạn v1.0):** Tài liệu này lưu lại kết quả phân công và đóng gói giai đoạn **v1.0** (mô hình 4 lớp / Timer web cũ), không phản ánh phiên bản hiện hành của M49 (taxonomy 5 lớp × 4 tầng, đồng bộ thời gian tự động qua ClickHouse telemetry CVAT, giao diện Cobalt/Dusk). Xem tài liệu hiện hành tại [`deliverables/README.md`](../README.md).
+
 Seed=17; 12 ảnh Pilot + 48 ảnh Final. Mỗi ảnh được hai người khác nhau thực hiện ở hai workflow; mỗi người có 30 ảnh riêng trong gói của mình. Chỉ gửi từng ZIP cho đúng vai. Final chờ A5 duyệt Pilot và khóa Final trước khi cấp snapshot/làm bài.
 
 Phân bố dưới đây đếm ảnh giao cho mỗi người, tách Pilot và Final. `dawn-dusk` tương ứng metadata BDD100K `dawn/dusk`.

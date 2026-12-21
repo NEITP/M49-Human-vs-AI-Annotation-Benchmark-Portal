@@ -1,0 +1,25 @@
+flowchart TD
+    ui["HTML, CSS và JavaScript\nDashboard và quản lý quy trình"]
+    api["FastAPI và phân quyền\nA1–A4 gán nhãn, A5 quản lý"]
+    gateway["CVAT Gateway\nChuyển tiếp HTTPS"]
+    cvat["CVAT và ClickHouse\nNhãn và sự kiện"]
+    ai["Nguồn dự đoán\nYOLO hoặc Nuclio COCO-BDD5"]
+    pipe["CLI và quy trình đánh giá\nChuẩn hóa, ghép hộp, tính điểm"]
+    store["Kho tệp cục bộ\nPhiên bản GT, thời gian, run JSON"]
+
+    ui <-->|"HTTP và JSON"| api
+    ui <--> gateway
+    api <--> cvat
+    gateway <--> cvat
+    api <--> store
+    cvat -->|"Xuất nhãn"| pipe
+    ai -->|"Nhãn AI"| pipe
+    pipe -->|"Kết quả và SHA-256"| store
+
+    style ui fill:#102A53,stroke:#94B3DB,color:#FFFFFF
+    style api fill:#185BC3,stroke:#94B3DB,color:#FFFFFF
+    style gateway fill:#EDF4FF,stroke:#94B3DB,color:#0E2349
+    style cvat fill:#EDF4FF,stroke:#94B3DB,color:#0E2349
+    style ai fill:#EDF4FF,stroke:#94B3DB,color:#0E2349
+    style pipe fill:#EDF4FF,stroke:#94B3DB,color:#0E2349
+    style store fill:#D8FAEF,stroke:#94B3DB,color:#0E2349

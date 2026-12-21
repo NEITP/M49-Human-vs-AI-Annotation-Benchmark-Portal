@@ -142,6 +142,61 @@ def test_serve_demo_env(tmp_path):
         assert Path(env["ANNOTABENCH_" + key]) == root / folder
 
 
+def test_local_review_loopback_readonly_exposes_real_runs(demo, tmp_path, monkeypatch):
+    serve = tool("serve")
+    for host in ("0.0.0.0", "192.168.1.10"):
+        with pytest.raises(ValueError, match="loopback"):
+            serve.configure_local_review_env(host, tmp_path / "runs", tmp_path / "imgs")
+
+    demo_root, demo_run = demo
+    runs = tmp_path / "runs"
+    imgs = demo_root / "images"
+    real_id = "e" * 64
+    real_dir = runs / real_id
+    real_dir.mkdir(parents=True)
+    for fname in ("reference.json", "manual.json", "ai_prelabel.json", "ai_assisted.json"):
+        (real_dir / fname).write_bytes((demo_run / fname).read_bytes())
+    result = read_json(demo_run / "result.json")
+    result["run_id"] = real_id
+    result["data_kind"] = "real"
+    write_json(real_dir / "result.json", result)
+
+    env = serve.configure_local_review_env("127.0.0.1", runs, imgs)
+    assert env["ANNOTABENCH_LOCAL_REVIEW"] == "1"
+    monkeypatch.setenv("ANNOTABENCH_LOCAL_REVIEW", "1")
+    monkeypatch.delenv("ANNOTABENCH_DEMO", raising=False)
+    monkeypatch.setattr(api, "ROOT", runs)
+    monkeypatch.setattr(api, "IMAGES", imgs)
+    monkeypatch.setattr(api, "AUTOMATION", tmp_path / "automation")
+    monkeypatch.setattr(api, "identity_for_request", lambda request: None)
+
+    with TestClient(api.app) as client:
+        assert client.get("/health").json()["local_review_mode"] is True
+        assert client.get("/auth/me").json()["username"] == "local_reviewer"
+        assert client.get("/runs").json() == [{"run_id": real_id, "data_kind": "real"}]
+        for route in ("/", f"/runs/{real_id}/metrics", f"/runs/{real_id}/images",
+                      f"/runs/{real_id}/images/1", f"/runs/{real_id}/images/1/file"):
+            assert client.get(route).status_code == 200, route
+        for method in ("POST", "PUT", "PATCH", "DELETE"):
+            resp = client.request(method, "/automation/telemetry/pilot/sync", json={})
+            assert resp.status_code == 403
+            assert resp.json()["detail"] == "Local review mode is read-only"
+        for route in ("/automation/reference", "/automation/reference/pilot", "/reference.html", "/reference.js"):
+            assert client.get(route).status_code == 403
+        assert client.get("/", headers={"X-Forwarded-For": "100.64.0.2"}, follow_redirects=False).status_code == 303
+        assert client.get("/runs", headers={"X-Forwarded-For": "100.64.0.2"}).status_code == 401
+
+        # Demo mode overrides local review if both env vars are set.
+        monkeypatch.setenv("ANNOTABENCH_DEMO", "1")
+        assert client.get("/runs").json() == []
+        assert client.get(f"/runs/{real_id}/metrics").status_code == 403
+
+        monkeypatch.delenv("ANNOTABENCH_DEMO")
+        monkeypatch.delenv("ANNOTABENCH_LOCAL_REVIEW")
+        assert client.get("/runs").status_code == 401
+        assert client.get("/", follow_redirects=False).status_code == 303
+
+
 # Tạo fixture không được ghi đè dữ liệu đã có.
 def test_fixture_preserves_existing_data(tmp_path):
     module = tool("create_fixture")

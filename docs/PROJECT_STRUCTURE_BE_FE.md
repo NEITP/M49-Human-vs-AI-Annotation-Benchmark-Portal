@@ -38,7 +38,6 @@ Tài liệu này định vị nhanh các thành phần **Backend (BE)**, **Front
 │   └── benchmark.json                    # tie_seeds, correction_match_iou, geometry_pixels, bootstrap_samples, đơn giá VND
 ├── tools/                                # [SCRIPT VẬN HÀNH & HẬU KIỂM]
 │   ├── serve.py                          # Khởi chạy Portal cục bộ (--demo và --local-review chỉ đọc)
-│   ├── import_from_main.py               # Chuyển đổi & đánh giá bộ 200 ảnh + 100 val từ nguồn m49_portal.db vào artifacts/
 │   ├── watch_workflow.py                 # Watcher nền theo dõi CVAT/timing, .watch.lock, log rotation
 │   ├── analyze_pilot.py                  # Phân tích ngưỡng Pilot chọn cvat_seed_conf
 │   ├── build_evidence.py                 # Tạo sổ bằng chứng hash & bảng kết quả từ result.json
@@ -53,9 +52,9 @@ Tài liệu này định vị nhanh các thành phần **Backend (BE)**, **Front
 │   └── start_workflow.ps1                # Khởi động Portal và watcher Pilot/Final
 ├── notebooks/
 │   └── Inference_Colab_Kaggle.ipynb      # Notebook chạy YOLO inference trên Colab/Kaggle GPU
-├── tests/                                # [KIỂM THỬ TỰ ĐỘNG] 22 file test_*.py + conftest.py + 2 script Node VM (503 passed)
+├── tests/                                # [KIỂM THỬ TỰ ĐỘNG] 21 file test_*.py + conftest.py + 2 script Node VM (497 passed)
 ├── docs/                                 # [TÀI LIỆU & HƯỚNG DẪN] (9 file Markdown)
-├── deliverables/                         # [TÀI LIỆU BÀN GIAO] Word, PPTX và báo cáo tổng hợp
+├── deliverables/                         # [TÀI LIỆU & SƠ ĐỒ] Đặc tả, thiết kế, kiểm thử, sơ đồ kiến trúc & reports/ (lưu trữ v1.0)
 ├── artifacts/                            # [RUNTIME — KHÔNG COMMIT] Ảnh, nhãn, models, automation, runs
 ├── Dockerfile, compose.yaml              # Container chạy Portal với user không đặc quyền
 ├── .dockerignore, .gitignore             # Loại artifacts/credential/cache khỏi build context và Git
@@ -81,7 +80,7 @@ Workflow CI nằm ở gốc repository: [`.github/workflows/ci.yml`](../.github/
 | **Quy tắc gán nhãn (khóa SHA-256)** | [`docs/annotation-guide.md`](annotation-guide.md) | Định nghĩa 5 lớp chuẩn (`ID 1..5`), ánh xạ BDD100K/COCO/KITTI, 4 tầng `STRATA` và quy tắc vẽ bounding box. |
 | **Hướng dẫn nhanh Annotator & A5** | [`docs/annotator-quickstart.md`](annotator-quickstart.md) | Thao tác cho `A1–A4` (đăng nhập, Workflow, làm trên CVAT, đo timing tự động qua ClickHouse) và checklist vận hành cho `A5`. |
 | **Vận hành tự động hóa & công cụ** | [`docs/automation.md`](automation.md) | RBAC, Tailscale private access, watcher, C-02a–f, ClickHouse telemetry, 2 ngưỡng, downstream và công cụ hậu kiểm. |
-| **Biên bản kiểm chứng kỹ thuật** | [`docs/validation.md`](validation.md) | Lịch sử các mốc kiểm thử (`17` → `383` → **503 passed**), sandbox CVAT `0.0 px`, nhập dữ liệu `origin/main` và các hạng mục chưa kiểm chứng thực tế. |
+| **Biên bản kiểm chứng kỹ thuật** | [`docs/validation.md`](validation.md) | Lịch sử các mốc kiểm thử (`17` → `383` → **497 passed**), GitHub Actions CI xanh, sandbox CVAT `0.0 px` và các hạng mục chưa kiểm chứng thực tế. |
 | **Tài liệu tham khảo gốc** | [`docs/references.md`](references.md) | Liên kết chính thức tới BDD100K, KITTI 2D, COCOeval, CVAT/Nuclio, Ultralytics, Colab/Kaggle, SciPy, FastAPI. |
 | **Giấy phép (bản dịch tham khảo)** | [`docs/LICENSE_VI.md`](LICENSE_VI.md) | Dịch MIT License & điều khoản bên thứ ba (`ultralytics` AGPL-3.0, `BDD100K`, `KITTI`); bản pháp lý gốc là [`../LICENSE`](../LICENSE). |
 
@@ -93,7 +92,7 @@ Backend hoàn toàn dùng **Python 3.10+** trong `src/annotabench/*.py` và `too
 
 | Muốn thay đổi gì ở Backend? | Mở đúng file này | Thành phần trọng tâm | Lệnh `pytest` kiểm tra lại |
 | --- | --- | --- | --- |
-| **REST API, RBAC (`A1–A4` vs `A5`), CSRF, khóa timing `409`, `--demo`, `--local-review`, sync telemetry, `/runs*`** | `src/annotabench/api.py` | `access_control()`, `is_demo_request()`, `is_local_review_request()`, `automation_status()`, `sync_telemetry()`, `confirm_reference_audit()`, `lock_final()`, `detail()` | `.\.venv\Scripts\python.exe -m pytest tests/test_access.py tests/test_access_hardening.py tests/test_telemetry_api.py tests/test_demo_and_prelabel_eval.py tests/test_import_from_main.py` |
+| **REST API, RBAC (`A1–A4` vs `A5`), CSRF, khóa timing `409`, `--demo`, `--local-review`, sync telemetry, `/runs*`** | `src/annotabench/api.py` | `access_control()`, `is_demo_request()`, `is_local_review_request()`, `automation_status()`, `sync_telemetry()`, `confirm_reference_audit()`, `lock_final()`, `detail()` | `.\.venv\Scripts\python.exe -m pytest tests/test_access.py tests/test_access_hardening.py tests/test_telemetry_api.py tests/test_demo_and_prelabel_eval.py` |
 | **Đăng nhập Portal qua CVAT, timeout 4h, brute-force limit, allowlist role** | `src/annotabench/access.py` | `login()`, `identity()`, `valid_csrf()`, `members()` | `.\.venv\Scripts\python.exe -m pytest tests/test_access.py tests/test_access_hardening.py` |
 | **Reverse proxy CVAT & chặn tự đăng ký `/api/auth/register`** | `src/annotabench/cvat_gateway.py` | `public_origin()`, `rewrite_links()`, `proxy()` | `.\.venv\Scripts\python.exe -m pytest tests/test_cvat_gateway.py` |
 | **Taxonomy 5 lớp, 4 tầng `STRATA`, hash SHA-256, `validate()`** *(không nới lỏng check an toàn)* | `src/annotabench/data.py` | `CLASSES`, `STRATA`, `classify_stratum()`, `digest()`, `file_hash()`, `validate()`, `import_coco()` | `.\.venv\Scripts\python.exe -m pytest tests/test_core_unified.py tests/test_benchmark.py tests/test_p2_hygiene.py` |

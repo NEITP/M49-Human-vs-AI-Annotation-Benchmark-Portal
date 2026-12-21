@@ -1,6 +1,6 @@
 # Tự động hóa CVAT, Telemetry và Benchmark M49
 
-Hệ thống kết hợp CVAT REST API với Portal FastAPI để điều phối khép kín từ chuẩn bị dữ liệu, suy luận AI, thu bài annotator, đồng bộ thời gian thao tác từ ClickHouse CVAT, đánh giá khoa học tới đóng gói bàn giao. Năng lực phần mềm đã được kiểm chứng tự động (**503 passed**) không đồng nghĩa đã hoàn tất thu bài hoặc audit thí nghiệm người thật.
+Hệ thống kết hợp CVAT REST API với Portal FastAPI để điều phối khép kín từ chuẩn bị dữ liệu, suy luận AI, thu bài annotator, đồng bộ thời gian thao tác từ ClickHouse CVAT, đánh giá khoa học tới đóng gói bàn giao. Năng lực phần mềm đã được kiểm chứng tự động (**497 passed**, GitHub Actions CI xanh) không đồng nghĩa đã hoàn tất thu bài hoặc audit thí nghiệm người thật.
 
 **Nguyên tắc bất biến:** Không tự đánh dấu job hoàn tất; không tạo timing giả; không coi nhãn AI là công người; không ghi đè nhãn người; không cho `A1–A4` thấy reference hoặc telemetry/dashboard; chỉ ghi `timings.csv` từ ClickHouse khi job của block đã `completed` và khóa chỉnh sửa sau `evaluated`.
 
@@ -9,7 +9,7 @@ Hệ thống kết hợp CVAT REST API với Portal FastAPI để điều phối
 - Đăng nhập bằng đúng tên CVAT, kể cả chữ hoa/thường. Portal phân biệt lỗi xác thực (401), giới hạn tần suất (429) và CVAT không sẵn sàng (503).
 - Khi dùng Docker Compose, Portal gọi CVAT qua `http://host.docker.internal:8080` và gửi Host `localhost:8080` cho Traefik. Đổi `ANNOTABENCH_CVAT` nếu dùng địa chỉ nội bộ khác và `ANNOTABENCH_CVAT_PUBLIC` cho liên kết trình duyệt. Cổng CVAT phải truy cập được từ mạng container. Phiên vận hành phải khớp origin nội bộ.
 - Đồng bộ thời gian chỉ dùng sự kiện của người được giao job, ưu tiên `user_id`, đối chiếu tên khi thiếu ID. Không tính sự kiện không rõ danh tính. Mỗi job cần thời gian dương trước khi chốt block. Nếu bản xuất thiếu cột danh tính, đồng bộ dừng và giữ CSV cũ. Với split chưa đánh giá đã có timing từ phiên bản cũ, đồng bộ lại trước khi chấm.
-- Import từ `member_assignments.active_time_sec` giữ thời gian thao tác. Nguồn này không đo tổng thời gian phiên nên CSV để trống `wall_seconds` và ghi `wall_source=unavailable`. JSON trả null, Dashboard hiển thị N/A. Với run nhập cũ, Dashboard ẩn giá trị wall sao chép từ active, tệp gốc vẫn giữ số liệu lịch sử.
+- Khi nguồn timing ngoài không có tổng thời gian phiên (`wall_source=unavailable`), CSV để trống `wall_seconds`, JSON trả `null` và Dashboard hiển thị `N/A`. Với run lịch sử có giá trị wall sao chép từ active, Dashboard ẩn giá trị wall trùng lặp trong khi vẫn giữ nguyên tệp gốc.
 - Portal, CLI và watcher dùng khóa ghi theo split. Sau `evaluated`, automation trả trạng thái đã lưu, từ chối đồng bộ timing và khóa sửa ground truth. Pilot cũng khóa sửa khi đã có khóa Final. Khóa Final bắt buộc đủ hash của checkpoint, benchmark, manifest, phân công và hướng dẫn. Khóa cũ thiếu hash bị từ chối. Cần A5 đối chiếu lại đầu vào gốc trước khi lập thí nghiệm mới.
 - Để chạy lại suite từ ZIP bàn giao, giải nén rồi đứng tại thư mục gốc gói (chứa `pyproject.toml`, `.github/workflows/ci.yml` và `nuclio-yolo-coco-bdd5/`). Cài `.[test]` trong môi trường riêng và chạy `python -m pytest -q` với Node.js có trong PATH.
 
@@ -111,22 +111,21 @@ python tools/build_delivery.py --workspace . --output delivery.zip
 
 - `analyze_pilot.py`: thống kê số hộp, tỷ lệ giảm hộp, ảnh 0 bbox, phân bố lớp và Precision/Recall/F1 theo ngưỡng trên Pilot (truyền thêm `--assisted` để tính correction baseline). Mặc định chặn quét ngưỡng trên `final`; chỉ mở khi có `--allow-posthoc-analysis` phục vụ phân tích hậu nghiệm.
 - `build_evidence.py`: lập sổ bằng chứng hash byte (`file_sha256`) và hash JSON chuẩn hóa (`canonical_json_sha256`) theo allowlist; `--mode preflight` kiểm tra đủ hồ sơ và audit hiện hành; `--mode final --run-dir <run-directory> --results-md results.md` trích xuất bảng kết quả từ `result.json`, giữ nguyên `N/A` khi thiếu số liệu.
-- `build_delivery.py`: chỉ đóng gói mã nguồn, tài liệu, cấu hình, test, notebook và `.github` theo allowlist; từ chối fail-closed nếu phát hiện symlink, tên file cấm (`.cvat-session.json`, `.team-credentials.json`, `private-access.json`, `.env`, `*.pem`, `*.key`) hoặc nội dung nhạy cảm (tailnet hostname, đường dẫn cá nhân Windows, token, cookie phiên, private key) rồi tạo `SHA256SUMS.json` mới. Có thể thêm `--include-run <hex_run_dir>` hoặc `--include-file <report>` (đặt trong `delivery_runs/` và `delivery_reports/`, vẫn chịu quét đầy đủ).
+- `build_delivery.py`: chỉ đóng gói mã nguồn, tài liệu (`docs/`, `deliverables/`), cấu hình, test, notebook, `nuclio-yolo-coco-bdd5/` và `.github` theo allowlist; từ chối fail-closed nếu phát hiện symlink, tên file cấm (`.cvat-session.json`, `.team-credentials.json`, `private-access.json`, `.env`, `*.pem`, `*.key`) hoặc nội dung nhạy cảm (tailnet hostname, đường dẫn cá nhân Windows, token, cookie phiên, private key) rồi tạo `SHA256SUMS.json` mới. Có thể thêm `--include-run <hex_run_dir>` hoặc `--include-file <report>` (đặt trong `delivery_runs/` và `delivery_reports/`, vẫn chịu quét đầy đủ).
 
-## 9. Nhập dữ liệu 200 ảnh từ nhánh `main` & chế độ `--local-review`
+## 9. Chế độ xem kết quả cục bộ chỉ đọc (`--local-review`)
 
-Khi cần tái lập và phân tích lại bộ 200/200 ảnh BDD100K đã thu thập trên nhánh `origin/main` (`backend/data/m49_portal.db` + `curated/images/` + `gt_sealed.dat`) bằng engine chuẩn hóa của nhánh hiện tại:
+Khi máy cục bộ đã có sẵn các run đánh giá thật (`data_kind = "real"`) trong `artifacts/runs/` và ảnh tương ứng trong `artifacts/images/`, có thể khởi chạy Portal ở chế độ xem chỉ đọc mà không cần kết nối máy chủ CVAT:
 
 ```powershell
-.\.venv\Scripts\python.exe tools/import_from_main.py --git-ref origin/main --evaluate --confirm-reference-audit
 .\.venv\Scripts\python.exe tools/serve.py --local-review --port 8000
 ```
 
-- `import_from_main.py` giải nén an toàn dữ liệu từ `origin/main` (hoặc `--source-dir`), đối chiếu `gt_sealed.dat` và kích thước ảnh, chuyển `[x1, y1, x2, y2]` → COCO `[x, y, width, height]` (clamp minh bạch hộp vượt biên và ghi vết vào `import_stats.clipped_boxes`), đổi `ai_human` → `ai_assisted`, ẩn danh hóa `member_id` thành `A1`..`A5` trong `timings.csv`, xuất thêm `val_100.reference.json` không trùng lặp cho downstream và ghi tất cả vào `artifacts/` (được gitignore). Yêu cầu truyền tường minh `--confirm-reference-audit` khi chạy `--evaluate`.
-- `serve.py --local-review` bật `ANNOTABENCH_LOCAL_REVIEW=1` chỉ trên loopback (`127.0.0.1`/`::1`/`localhost`), chặn mọi thao tác ghi (`403`) và chặn endpoint `/automation/reference*` (`403`), cho phép mở xem trực tiếp các run `real` trong `artifacts/runs/` mà không cần server CVAT.
+- `serve.py --local-review` bật `ANNOTABENCH_LOCAL_REVIEW=1` chỉ trên loopback (`127.0.0.1`/`::1`/`localhost`), chặn mọi thao tác ghi (`POST`/`PUT`/`PATCH`/`DELETE` trả `403`) và chặn các endpoint tham chiếu `/automation/reference*`, `/reference.html`, `/reference.js` (`403`).
+- Có thể tùy chỉnh thư mục bằng `--runs-dir` và `--images-dir`. Nếu đồng thời bật `ANNOTABENCH_DEMO=1`, chế độ `--demo` được ưu tiên và ẩn các run `real`. Không dùng `--local-review` để mở truy cập qua mạng ngoài.
 
 ## 10. Tóm tắt kiểm chứng & giới hạn
 
-- Bộ test tự động (`pytest -q` trên Python 3.12 + Pillow 13 + Node): **503 passed, 0 failed, 0 skipped, 1 warning**.
+- Bộ test tự động (`pytest -q` trên Python 3.12 + Pillow 13 + Node): **497 passed, 0 failed, 0 skipped, 1 warning**; GitHub Actions CI trên repo `M49` chạy xanh thực tế trên Python 3.12 và Node 20.
 - Kiểm chứng CVAT thật trong sandbox cô lập (`c02e-live-sandbox.json`): sai số bbox **0.0 px**, bảo toàn ảnh 0 bbox.
-- Các phần chưa kiểm chứng thực tế gồm: Tailscale từ máy khách khác mạng, `docker build`, CI từ xa, cụm Nuclio sản xuất, bộ KITTI thật, chạy Colab/Kaggle thật, huấn luyện downstream thật, kiểm tra trực quan trình duyệt/Excel thật và phiên Pilot/Final với người tham gia thật. Xem chi tiết tại [`docs/validation.md`](validation.md).
+- Các phần chưa kiểm chứng thực tế gồm: Tailscale từ máy khách khác mạng, `docker build`, cụm Nuclio sản xuất, bộ KITTI thật, chạy Colab/Kaggle thật, huấn luyện downstream thật, kiểm tra trực quan trình duyệt/Excel thật và phiên Pilot/Final với người tham gia thật. Xem chi tiết tại [`docs/validation.md`](validation.md).

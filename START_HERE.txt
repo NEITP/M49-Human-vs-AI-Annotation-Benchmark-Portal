@@ -10,7 +10,7 @@ M49 · AnnotaBench · Điểm vào nhanh (5 lớp × 4 tầng · ClickHouse Tele
    Chặn run real, endpoint reference và thao tác ghi; không dùng số demo làm benchmark.
    --local-review chỉ loopback, chỉ đọc, cho phép mở xem các run real trong artifacts/runs/ không cần CVAT.
 5. Kiểm thử toàn bộ: .\.venv\Scripts\python.exe -m pytest -q
-   Bộ test tự động: 503 passed, 0 failed, 0 skipped (22 file Python + 2 script Node JS); xem docs/validation.md.
+   Bộ test tự động: 497 passed, 0 failed, 0 skipped (21 file Python + 2 script Node JS); GitHub Actions CI chạy xanh; xem docs/validation.md.
 
 Năng lực lõi hiện tại:
 - Taxonomy 5 lớp (car, heavy_vehicle, pedestrian, two_wheeler, traffic_light) × 4 tầng
@@ -28,19 +28,19 @@ Tài liệu & thành phần theo vai trò:
 - docs/annotator-quickstart.md: hướng dẫn A1-A4 (đăng nhập, Workflow, làm trên CVAT, đo timing tự động) và checklist A5.
 - docs/annotation-guide.md và docs/protocol.md: taxonomy 5 lớp, 4 tầng, quy tắc hộp và phương pháp nghiên cứu.
 - docs/automation.md: vận hành CVAT, ClickHouse telemetry, reference revision/audit, khóa Final và công cụ hậu kiểm.
-- docs/validation.md: bằng chứng kỹ thuật (503 passed) và danh sách chưa kiểm chứng thực tế.
+- docs/validation.md: bằng chứng kỹ thuật (497 passed), trạng thái CI và danh sách chưa kiểm chứng thực tế.
 - docs/PROJECT_STRUCTURE_BE_FE.md: bản đồ Backend, Frontend buildless và điểm cần sửa.
 - nuclio-yolo-coco-bdd5/README.md: cấu hình & triển khai hàm Nuclio COCO -> BDD5 cho CVAT.
-- deliverables/README.md: bộ tài liệu bàn giao Word, PPTX và các báo cáo tổng hợp.
+- deliverables/README.md: đặc tả (dac-ta-he-thong.md), thiết kế (thiet-ke-he-thong.md), kiểm thử (tai-lieu-kiem-thu.md), sơ đồ kiến trúc (so-do-kien-truc.svg/.png/.mmd/.dot) và lưu trữ lịch sử v1.0 (reports/).
 - notebooks/Inference_Colab_Kaggle.ipynb: inference cloud GPU, cần dữ liệu và tài nguyên.
 - docs/references.md: nguồn chính thức, giấy phép dataset và dependency.
 
 Đóng gói bàn giao ngoại tuyến:
   python tools/build_delivery.py --workspace . --output delivery.zip --include-file START_HERE.txt
-Allowlist (gồm cả nuclio-yolo-coco-bdd5/ và .github/) cùng bộ quét bí mật fail-closed chặn file không an toàn
+Allowlist (gồm cả deliverables/, nuclio-yolo-coco-bdd5/ và .github/) cùng bộ quét bí mật fail-closed chặn file không an toàn
 và sinh SHA256SUMS.json mới; START_HERE.txt được đưa vào delivery_reports/ qua --include-file.
 
-Đã kiểm chứng phần mềm tự động và CVAT sandbox cô lập (sai số 0.0 px); chưa thu benchmark người hoàn chỉnh qua Pilot/Final.
+Đã kiểm chứng phần mềm tự động (497 passed), GitHub Actions CI xanh và CVAT sandbox cô lập (sai số 0.0 px); chưa thu benchmark người hoàn chỉnh qua Pilot/Final.
 Cần kiểm chứng máy khách Tailscale khác mạng, audit thật của A5, phiên Pilot/Final, cụm Nuclio thật,
 KITTI thật, huấn luyện downstream thật và docker build thực tế.
 Không đưa reference cho annotator; không coi nhãn AI là công người hoặc tự ký audit.
