@@ -1,0 +1,19 @@
+digraph Architecture {
+graph [rankdir=TB, bgcolor="white", pad=0.32, nodesep=0.52, ranksep=0.60, fontname="Arial",fontsize=21,fontcolor="#0E2349",labelloc=t,label="M49 · AnnotaBench — Kiến trúc hệ thống\n "];
+node [shape=box,style="rounded,filled",fillcolor="#EDF4FF",color="#94B3DB",penwidth=1.3,fontname="Arial",fontsize=15,fontcolor="#0E2349",margin="0.22,0.16"];
+edge [fontname="Arial",fontsize=12,color="#4772A9",fontcolor="#204773",arrowsize=0.8,penwidth=1.3];
+ui [label="HTML, CSS và JavaScript\nDashboard và quản lý quy trình",fillcolor="#102A53",fontcolor="white"];
+api [label="FastAPI và phân quyền\nA1–A4 gán nhãn, A5 quản lý",fillcolor="#185BC3",fontcolor="white"];
+ui -> api [dir=both,label="  HTTP và JSON"];
+
+gateway [label="CVAT Gateway\nChuyển tiếp HTTPS"];
+cvat [label="CVAT và ClickHouse\nNhãn và sự kiện"];
+ai [label="Nguồn dự đoán\nYOLO hoặc Nuclio COCO-BDD5"];
+pipe [label="CLI và quy trình đánh giá\nChuẩn hóa, ghép hộp, tính điểm"];
+store [label="Kho tệp cục bộ\nPhiên bản GT, thời gian, run JSON",fillcolor="#D8FAEF"];
+ui -> gateway [dir=both];api -> cvat [dir=both];gateway -> cvat [dir=both];
+api -> store [dir=both];cvat -> pipe [label="  Xuất nhãn"];
+ai -> pipe [label="  Nhãn AI"];
+pipe -> store [label="  Kết quả và SHA-256"];
+
+}

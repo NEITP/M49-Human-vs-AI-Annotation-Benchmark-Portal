@@ -13,7 +13,9 @@ Hệ thống đã hoàn thiện các cổng kỹ thuật từ C-02a–f và các
 - **Dashboard Hallmark Cobalt/Dusk & Telemetry:** Giao diện 3 tab (**Tổng quan**, **Soi nhãn**, **Chi phí**), chuyển đổi theme sáng Cobalt / tối Dusk, lớp phủ TP/FP/FN, lọc theo thành viên (`#annotator-filter`), soi 5 hành động HITL, so sánh 2 workflow song song, giả lập **Cost & ROI** theo quy mô và bảng **Thời gian thao tác từ ClickHouse CVAT (A5)** trên `/workflow.html`.
 - **Downstream & Hậu kiểm:** Runner `downstream-export` / `downstream-train` cho YOLO26n/s kèm kiểm tra chống trùng filename/SHA-256 giữa train và val; ba công cụ hậu kiểm [`tools/analyze_pilot.py`](tools/analyze_pilot.py), [`tools/build_evidence.py`](tools/build_evidence.py), [`tools/build_delivery.py`](tools/build_delivery.py); Docker và CI, giấy phép MIT, Pillow 13.
 
-Bằng chứng phần mềm hiện tại: **503 passed, 0 failed, 0 skipped, 1 warning** (22 file `test_*.py` + 2 script kiểm tra Node JS); CVAT thật trong sandbox cô lập có sai số bbox **0.0 px**; đồng thời đã có công cụ `tools/import_from_main.py` nhập và đánh giá bộ **200 ảnh Golden + 100 ảnh Held-out Val** từ nhánh `main` sang `artifacts/` cùng chế độ xem cục bộ chỉ đọc `--local-review`. Chi tiết và giới hạn xem tại [`docs/validation.md`](docs/validation.md). Các bước chưa kiểm chứng thực tế gồm đăng nhập từ máy khách Tailscale khác mạng, audit thực tế của A5 qua quy trình Pilot/Final mới, cụm Nuclio COCO-BDD5 sản xuất, bộ KITTI thật, huấn luyện downstream thật, build container và CI từ xa.
+Bằng chứng phần mềm hiện tại: **497 passed, 0 failed, 0 skipped, 1 warning** (21 file `test_*.py` + 2 script kiểm tra Node JS); **GitHub Actions CI** trên repo `M49` chạy xanh thực tế trên Python 3.12 và Node 20; CVAT thật trong sandbox cô lập có sai số bbox **0.0 px**; đồng thời hỗ trợ chế độ xem cục bộ chỉ đọc `--local-review` cho các run `real` lưu sẵn trong `artifacts/runs/`. Chi tiết và giới hạn xem tại [`docs/validation.md`](docs/validation.md) và [`deliverables/tai-lieu-kiem-thu.md`](deliverables/tai-lieu-kiem-thu.md). Các bước chưa kiểm chứng thực tế gồm đăng nhập từ máy khách Tailscale khác mạng, audit thực tế của A5 qua quy trình Pilot/Final mới, cụm Nuclio COCO-BDD5 sản xuất, bộ KITTI thật, huấn luyện downstream thật và build container thực tế.
+
+![Sơ đồ kiến trúc M49 AnnotaBench](deliverables/so-do-kien-truc.svg)
 
 ## Xem nhanh Demo cục bộ (`--demo`) & Xem kết quả thật (`--local-review`)
 
@@ -27,14 +29,13 @@ python -m venv .venv
 
 Mở `http://127.0.0.1:8000`. Chế độ `--demo` chỉ chạy trên loopback, tạo fixture tổng hợp cô lập ở `artifacts/demo/` và chỉ cho đọc run `synthetic_fixture`. Chế độ này chặn thao tác ghi, run `real` và các endpoint tham chiếu; số liệu tổng hợp chỉ dùng để kiểm tra phần mềm. Không chạy `tools/create_fixture.py` trực tiếp tại workspace có dữ liệu thật.
 
-Để nhập bộ 200 ảnh BDD100K và 100 ảnh validation tách biệt từ nhánh `origin/main`, dùng thư mục làm việc riêng và chỉ thực hiện khi có quyền dùng dữ liệu. Không commit nội dung `artifacts/`. Chỉ dùng `--evaluate --confirm-reference-audit` sau khi người phụ trách đã kiểm tra đúng phiên bản nhãn chuẩn. Nếu chưa kiểm tra, bỏ cả hai cờ để chỉ nhập và chưa chạy bước xem kết quả.
+Khi máy cục bộ đã có sẵn các run đánh giá thật (`data_kind = "real"`) trong `artifacts/runs/` và ảnh tương ứng trong `artifacts/images/`, có thể mở chế độ xem cục bộ chỉ đọc mà không cần khởi động CVAT (không commit nội dung `artifacts/`):
 
 ```powershell
-.\.venv\Scripts\python.exe tools/import_from_main.py --git-ref origin/main --evaluate --confirm-reference-audit
 .\.venv\Scripts\python.exe tools/serve.py --local-review --port 8000
 ```
 
-Chế độ `--local-review` cũng chỉ chạy trên loopback, chỉ đọc, chặn mọi `POST`/`PUT`/`DELETE` và chặn `/automation/reference*`, chỉ khác `--demo` ở chỗ cho phép mở xem các run `data_kind = "real"` trong `artifacts/runs/`.
+Chế độ `--local-review` chỉ chạy trên loopback, chỉ đọc, chặn mọi `POST`/`PUT`/`DELETE` và chặn `/automation/reference*`, chỉ khác `--demo` ở chỗ cho phép mở xem các run `data_kind = "real"` trong `artifacts/runs/`.
 
 ## Kiểm thử
 
@@ -42,7 +43,7 @@ Chế độ `--local-review` cũng chỉ chạy trên loopback, chỉ đọc, ch
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
-Cần **Node.js** để chạy 2 script kiểm tra JavaScript Auth/Dashboard (`tests/*.js`), tránh bị bỏ qua. Dependency Pillow là `>=13,<14`. GitHub Actions tại [`.github/workflows/ci.yml`](.github/workflows/ci.yml) cấu hình chạy trên Python 3.12 và Node 20.
+Cần **Node.js** để chạy 2 script kiểm tra JavaScript Auth/Dashboard (`tests/*.js`), tránh bị bỏ qua. Dependency Pillow là `>=13,<14`. GitHub Actions tại [`.github/workflows/ci.yml`](.github/workflows/ci.yml) chạy tự động trên Python 3.12 và Node 20 (đã kiểm chứng xanh trên `main` và `pull_request`).
 
 ## CLI đa dataset, Đánh giá & Downstream (`10 subcommand`)
 
@@ -83,14 +84,15 @@ python tools/build_delivery.py --workspace . --output delivery.zip --include-fil
 
 Xem chi tiết toàn bộ quy trình và cờ công cụ tại [`docs/automation.md`](docs/automation.md).
 
-## Bộ tài liệu & báo cáo bàn giao (`deliverables/`)
+## Bộ tài liệu, sơ đồ kiến trúc & báo cáo (`deliverables/`)
 
-Thư mục [`deliverables/`](deliverables/README.md) lưu giữ bộ tài liệu bàn giao chính thức của dự án (tách riêng với mã nguồn):
+Thư mục [`deliverables/`](deliverables/README.md) lưu giữ bộ tài liệu đặc tả/thiết kế/kiểm thử, sơ đồ kiến trúc hiện hành và báo cáo lưu trữ lịch sử v1.0:
 
-- [`deliverables/M49_Tai_Lieu_Ki_Thuat.docx`](deliverables/M49_Tai_Lieu_Ki_Thuat.docx): Tài liệu tổng hợp kiến trúc, thiết kế thí nghiệm, giao thức đánh giá và hướng dẫn kỹ thuật.
-- [`deliverables/M49_Huong_Dan_Pilot_Den_Khoa_Final_StepByStep.docx`](deliverables/M49_Huong_Dan_Pilot_Den_Khoa_Final_StepByStep.docx): Hướng dẫn vận hành từng bước từ Pilot đến khóa Final.
-- [`deliverables/M49_Presentation.pptx`](deliverables/M49_Presentation.pptx): Slide thuyết trình dự án.
-- [`deliverables/reports/`](deliverables/README.md): Báo cáo tổng hợp phân công A1–A4 ([`SUMMARY_A1_A4_Phan_Cong.md`](deliverables/reports/SUMMARY_A1_A4_Phan_Cong.md)) và đánh giá AI-only đa tình huống ([`CROSS_SCENARIO_SUMMARY.md`](deliverables/reports/CROSS_SCENARIO_SUMMARY.md), [`cross_scenario_summary.json`](deliverables/reports/cross_scenario_summary.json)).
+- [`deliverables/dac-ta-he-thong.md`](deliverables/dac-ta-he-thong.md): Đặc tả bài toán, 5 ca sử dụng (`T1–T5`), điều kiện nghiệm thu và phạm vi `--demo` / `--local-review`.
+- [`deliverables/thiet-ke-he-thong.md`](deliverables/thiet-ke-he-thong.md): Kiến trúc hệ thống, luồng dữ liệu từ ảnh đến báo cáo và cách đọc chỉ số.
+- [`deliverables/tai-lieu-kiem-thu.md`](deliverables/tai-lieu-kiem-thu.md): Hướng dẫn kiểm thử, kết quả 497 passed, trạng thái GitHub Actions CI và giới hạn bằng chứng.
+- Sơ đồ kiến trúc: [`deliverables/so-do-kien-truc.svg`](deliverables/so-do-kien-truc.svg) · [`deliverables/so-do-kien-truc.png`](deliverables/so-do-kien-truc.png) · [`deliverables/so-do-kien-truc.mmd`](deliverables/so-do-kien-truc.mmd) · [`deliverables/so-do-kien-truc.dot`](deliverables/so-do-kien-truc.dot).
+- [`deliverables/reports/`](deliverables/README.md): Lưu trữ lịch sử giai đoạn v1.0 (mô hình 4 lớp / Timer web cũ), gồm [`SUMMARY_A1_A4_Phan_Cong.md`](deliverables/reports/SUMMARY_A1_A4_Phan_Cong.md), [`CROSS_SCENARIO_SUMMARY.md`](deliverables/reports/CROSS_SCENARIO_SUMMARY.md) và [`cross_scenario_summary.json`](deliverables/reports/cross_scenario_summary.json).
 
 ## Docker, Giấy phép & Danh mục tài liệu
 
@@ -101,12 +103,12 @@ Thư mục [`deliverables/`](deliverables/README.md) lưu giữ bộ tài liệu
 | --- | --- |
 | [`START_HERE.txt`](START_HERE.txt) | Điểm vào nhanh, lệnh chạy `--demo` / `--local-review`, kiểm thử và tổng quan tài liệu |
 | [`nuclio-yolo-coco-bdd5/README.md`](nuclio-yolo-coco-bdd5/README.md) | Hàm Nuclio prelabel 5 lớp COCO → BDD5 cho CVAT và xác thực SHA-256 checkpoint |
-| [`deliverables/README.md`](deliverables/README.md) | Danh mục tài liệu bàn giao Word, PPTX và các báo cáo tổng hợp |
+| [`deliverables/README.md`](deliverables/README.md) | Bộ tài liệu đặc tả, thiết kế, kiểm thử, sơ đồ kiến trúc hiện hành và lưu trữ lịch sử v1.0 |
 | [`docs/annotator-quickstart.md`](docs/annotator-quickstart.md) | Hướng dẫn tác nghiệp nhanh AG-02 cho A1–A4 và checklist vận hành cho A5 |
 | [`docs/annotation-guide.md`](docs/annotation-guide.md) | Quy ước 5 lớp chuẩn, 4 stratum và quy tắc vẽ/kiểm tra bounding box |
 | [`docs/protocol.md`](docs/protocol.md) | Thiết kế thí nghiệm, công thức matching/AP/correction/Anchoring Bias/IAA/chi phí & downstream |
 | [`docs/automation.md`](docs/automation.md) | Vận hành CVAT, RBAC, ClickHouse telemetry, khóa Final và công cụ hậu kiểm |
-| [`docs/validation.md`](docs/validation.md) | Nhật ký kiểm chứng tự động (503 passed), chuyển đổi dữ liệu 200 ảnh từ `main` và các phần chưa kiểm chứng |
+| [`docs/validation.md`](docs/validation.md) | Nhật ký kiểm chứng tự động (497 passed), trạng thái CI và các phần chưa kiểm chứng |
 | [`docs/acceptance.md`](docs/acceptance.md) | Checklist nghiệm thu tổng thể và trạng thái bàn giao |
 | [`docs/PROJECT_STRUCTURE_BE_FE.md`](docs/PROJECT_STRUCTURE_BE_FE.md) | Bản đồ cấu trúc Backend, Frontend buildless và điểm cần sửa |
 | [`docs/references.md`](docs/references.md) | Nguồn tài liệu chính thức (paper, toolkit, COCOeval, CVAT/Nuclio, Ultralytics, FastAPI) |

@@ -1,24 +1,31 @@
 # Bộ tài liệu & báo cáo bàn giao M49 AnnotaBench
 
-Thư mục này tập hợp các tài liệu bàn giao chính thức và báo cáo tổng hợp đã qua kiểm tra làm sạch dữ liệu riêng tư/bí mật của dự án **M49 — Human vs AI Annotation Benchmark Portal**.
+Thư mục này tập hợp bộ tài liệu kỹ thuật, sơ đồ kiến trúc hiện hành và các báo cáo lưu trữ lịch sử đã qua kiểm tra làm sạch dữ liệu riêng tư/bí mật của repo công khai **M49 — Human vs AI Annotation Benchmark Portal**.
 
-## 1. Tài liệu & Slide trình bày
+![Sơ đồ kiến trúc M49 AnnotaBench](./so-do-kien-truc.svg)
 
-- [`M49_Presentation.pptx`](./M49_Presentation.pptx): Bài thuyết trình 17 slide (16:9), kèm speaker notes tiếng Việt và số liệu kiểm chứng tính đến ngày 01/12/2026.
-- [`M49_Tai_Lieu_Ki_Thuat.docx`](./M49_Tai_Lieu_Ki_Thuat.docx): Tài liệu tổng hợp kiến trúc, thiết kế thí nghiệm, giao thức đánh giá và hướng dẫn kỹ thuật dự án.
-- [`M49_Huong_Dan_Pilot_Den_Khoa_Final_StepByStep.docx`](./M49_Huong_Dan_Pilot_Den_Khoa_Final_StepByStep.docx): Hướng dẫn vận hành từng bước từ Pilot đến khóa Final cho chủ nhiệm (A5) và annotator (A1–A4).
+## 1. Tài liệu đặc tả, thiết kế, kiểm thử & sơ đồ kiến trúc hiện hành
 
-## 2. Báo cáo tổng hợp (độc lập mã nguồn)
+Phản ánh kiến trúc **M49** hiện hành: taxonomy **5 lớp × 4 tầng** trên `BDD100K` và `KITTI 2D`, đồng bộ thời gian thao tác tự động từ **ClickHouse telemetry CVAT**, tùy chọn hàm **Nuclio COCO-BDD5**, giao diện buildless **Hallmark Cobalt / Dusk** 3 tab và chế độ xem cục bộ `--demo` / `--local-review`.
 
-- [`reports/SUMMARY_A1_A4_Phan_Cong.md`](./reports/SUMMARY_A1_A4_Phan_Cong.md): Bảng phân công chéo cân bằng A1–A4 (12 Pilot + 48 Final) và kết quả 870/870 kiểm tra tự động cho 4 bộ kit mù.
-- [`reports/CROSS_SCENARIO_SUMMARY.md`](./reports/CROSS_SCENARIO_SUMMARY.md): Báo cáo đánh giá **AI-only** YOLO11n CPU trên 7 tình huống BDD100K đa dạng (462 ảnh, không trùng 60 ảnh M49).
-- [`reports/cross_scenario_summary.json`](./reports/cross_scenario_summary.json): Số liệu JSON chi tiết của 7 tình huống BDD100K và kiểm tra giấy phép các bộ dữ liệu mở.
+- [`dac-ta-he-thong.md`](./dac-ta-he-thong.md): Đặc tả bài toán, 5 ca sử dụng (`T1–T5`), điều kiện nghiệm thu, taxonomy 5 lớp × 4 tầng và phạm vi `--demo` / `--local-review`.
+- [`thiet-ke-he-thong.md`](./thiet-ke-he-thong.md): Luồng dữ liệu từ ảnh đến báo cáo, cách đọc chỉ số (F1, COCO AP, 5 hành động sửa nhãn HITL, Anchoring Bias, IAA, Chi phí/ROI) và ranh giới triển khai của repository.
+- [`tai-lieu-kiem-thu.md`](./tai-lieu-kiem-thu.md): Quy trình chạy kiểm thử cục bộ, kết quả bộ test tự động, trạng thái GitHub Actions CI, kịch bản thử trình duyệt `--demo` và giới hạn bằng chứng.
+- **Sơ đồ kiến trúc:** [`so-do-kien-truc.svg`](./so-do-kien-truc.svg) (vector chính), [`so-do-kien-truc.png`](./so-do-kien-truc.png) (ảnh raster độ phân giải cao), [`so-do-kien-truc.mmd`](./so-do-kien-truc.mmd) (nguồn Mermaid) và [`so-do-kien-truc.dot`](./so-do-kien-truc.dot) (nguồn Graphviz DOT).
 
-## 3. Các gói dữ liệu ZIP (GitHub Release `v1.0-deliverables`)
+## 2. Báo cáo lưu trữ lịch sử giai đoạn v1.0 (`reports/`)
 
-Để giữ lịch sử Git gọn nhẹ và bảo vệ tính mù thí nghiệm giữa các vai, 11 tệp nén ZIP của nhóm (`A1_Manual_vs_AIAssisted.zip`..`A4_Manual_vs_AIAssisted.zip` và 7 gói `01_Clear_Daytime.zip`..`07_Rainy_Night_DeA282.zip`) được đính kèm tại GitHub Release **`v1.0-deliverables`** của repo private này.
+> **Lưu ý lịch sử:** Các tệp trong `reports/` được giữ nguyên để đối chiếu mốc **v1.0** (mô hình 4 lớp `car`/`truck`/`bus`/`pedestrian` và quy trình Timer web cũ), không phản ánh phiên bản **5 lớp × 4 tầng + ClickHouse telemetry** hiện hành.
 
-> **Lưu ý:**
+- [`reports/SUMMARY_A1_A4_Phan_Cong.md`](./reports/SUMMARY_A1_A4_Phan_Cong.md): Bảng phân công chéo cân bằng A1–A4 giai đoạn v1.0 (12 Pilot + 48 Final) và kết quả 870/870 kiểm tra tự động cho 4 bộ kit mù.
+- [`reports/CROSS_SCENARIO_SUMMARY.md`](./reports/CROSS_SCENARIO_SUMMARY.md): Báo cáo đánh giá **AI-only** YOLO11n CPU giai đoạn v1.0 trên 7 tình huống BDD100K đa dạng (462 ảnh, không trùng 60 ảnh M49).
+- [`reports/cross_scenario_summary.json`](./reports/cross_scenario_summary.json): Số liệu JSON chi tiết của 7 tình huống BDD100K giai đoạn v1.0 và ghi chú giấy phép các bộ dữ liệu mở.
+
+## 3. Release lịch sử `v1.0-deliverables`
+
+Để giữ lịch sử Git gọn nhẹ và bảo toàn mốc bàn giao ban đầu, 11 tệp nén ZIP của giai đoạn v1.0 (`A1_Manual_vs_AIAssisted.zip`..`A4_Manual_vs_AIAssisted.zip` và 7 gói `01_Clear_Daytime.zip`..`07_Rainy_Night_DeA282.zip`) vẫn được giữ nguyên không thay đổi tại GitHub Release **`v1.0-deliverables`** của repo công khai **M49 — Human vs AI Annotation Benchmark Portal**.
+
+> **Lưu ý an toàn & giấy phép:**
 > - Giữ kín vai trò riêng và chỉ gửi đúng gói `A1..A4` cho từng annotator; không mở nhãn reference cho annotator trước khi khóa bài nộp.
-> - Tuân thủ điều khoản sử dụng phi thương mại của **BDD100K** và các giấy phép nguồn đi kèm trong từng gói dữ liệu.
+> - Tuân thủ điều khoản sử dụng phi thương mại của **BDD100K**, **KITTI 2D** và các giấy phép nguồn đi kèm.
 > - Không đưa `.cvat-session.json`, `.team-credentials.json`, cấu hình mạng riêng hay số liệu thí nghiệm người chưa thu thật vào tài liệu/báo cáo công khai.
