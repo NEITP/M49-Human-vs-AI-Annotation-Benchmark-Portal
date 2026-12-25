@@ -81,6 +81,11 @@ def main():
     command.add_argument("--imgsz", type=int, default=640)
     command.add_argument("--seeds", default="17,23,31")
     command.add_argument("--device", default="cpu")
+    command = commands.add_parser("verify-run")
+    command.add_argument("--run-dir", required=True)
+    command = commands.add_parser("report")
+    command.add_argument("--run-dir", required=True)
+    command.add_argument("--output", required=True)
     args = parser.parse_args()
     if args.command == "prepare":
         prepare(args.labels,args.images,args.output,args.pilot,args.final,args.seed)
@@ -120,6 +125,23 @@ def main():
             timing_details=timing_breakdown(args.timings) if args.timings else None,
             prelabel_seed=read_json(args.prelabel_seed) if args.prelabel_seed else None)
         print(output)
+    elif args.command == "verify-run":
+        from .diagnostics import verify_run_integrity
+        report = verify_run_integrity(args.run_dir)
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+        if not report["verified"]:
+            raise SystemExit(1)
+    elif args.command == "report":
+        from .diagnostics import compute_diagnostics, render_run_report_markdown, verify_run_integrity
+        run_dir = Path(args.run_dir)
+        result = read_json(run_dir / "result.json")
+        reference = read_json(run_dir / "reference.json")
+        predictions = {wf: read_json(run_dir / f"{wf}.json") for wf in WORKFLOWS}
+        md = render_run_report_markdown(result, compute_diagnostics(reference, predictions), verify_run_integrity(run_dir))
+        out_path = Path(args.output)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(md, encoding="utf-8")
+        print(out_path)
 
 
 if __name__ == "__main__":

@@ -614,9 +614,62 @@ def list_runs():
 
 
 # Đọc kết quả đã lưu sau kiểm tra run và loại dữ liệu.
+@app.get("/runs/compare")
+def compare_two_runs(baseline: str, candidate: str):
+    base_result = read_json(run_folder(baseline) / "result.json")
+    cand_result = read_json(run_folder(candidate) / "result.json")
+    from .comparison import compare_runs
+    return compare_runs(base_result, cand_result)
+
+
 @app.get("/runs/{run_id}/metrics")
 def metrics(run_id: str):
     return read_json(run_folder(run_id) / "result.json")
+
+
+@functools.lru_cache(maxsize=32)
+def _cached_diagnostics(folder: str, mtimes_tuple: tuple):
+    base = Path(folder)
+    reference = read_json(base / "reference.json")
+    predictions = {wf: read_json(base / f"{wf}.json") for wf in WORKFLOWS}
+    result = read_json(base / "result.json")
+    iou_threshold = (result.get("provenance") or {}).get("config", {}).get("correction_match_iou", 0.5)
+    from .diagnostics import compute_diagnostics
+    return compute_diagnostics(reference, predictions, iou_threshold=iou_threshold)
+
+
+def _run_diagnostics(run_id: str):
+    folder = run_folder(run_id)
+    stats = [(folder / f"{name}.json").stat() for name in ["reference"] + WORKFLOWS]
+    stats.append((folder / "result.json").stat())
+    return _cached_diagnostics(str(folder), tuple((s.st_mtime_ns, s.st_size) for s in stats))
+
+
+@app.get("/runs/{run_id}/diagnostics")
+def diagnostics(run_id: str):
+    return _run_diagnostics(run_id)
+
+
+@app.get("/runs/{run_id}/verify")
+def verify_run(run_id: str):
+    folder = run_folder(run_id)
+    from .diagnostics import verify_run_integrity
+    return verify_run_integrity(folder)
+
+
+@app.get("/runs/{run_id}/report.md")
+def report_markdown(run_id: str):
+    folder = run_folder(run_id)
+    result = read_json(folder / "result.json")
+    from .diagnostics import render_run_report_markdown, verify_run_integrity
+    diag = _run_diagnostics(run_id)
+    integrity = verify_run_integrity(folder)
+    markdown = render_run_report_markdown(result, diag, integrity)
+    return Response(
+        content=markdown,
+        media_type="text/markdown; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="benchmark-{run_id[:12]}.md"'},
+    )
 
 
 # Cung cấp manifest ảnh của run để giao diện chọn ảnh.

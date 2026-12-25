@@ -19,6 +19,7 @@ def configure_demo_env(host, demo_dir):
     spec.loader.exec_module(fixture)
     root = Path(demo_dir).resolve()
     fixture.create_fixture(root)
+    fixture.create_fixture(root, second_scenario=True)
     return dict(ANNOTABENCH_DEMO="1", ANNOTABENCH_RUNS=str(root / "runs"),
                 ANNOTABENCH_IMAGES=str(root / "images"), ANNOTABENCH_AUTOMATION=str(root / "automation"))
 

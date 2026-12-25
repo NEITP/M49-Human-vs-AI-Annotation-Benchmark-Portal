@@ -15,7 +15,7 @@ from annotabench.pipeline import evaluate_run, filter_predictions, read_timings,
 
 
 # Kiểm tra marker và mọi đích ghi trước khi tạo fixture, từ chối ghi đè nội dung khác.
-def create_fixture(output_root="artifacts/demo"):
+def create_fixture(output_root="artifacts/demo", second_scenario=False):
     """Create an isolated preview; refuse to overwrite differing existing files."""
     root = Path(output_root)
     marker = root / ".annotabench-synthetic-demo"
@@ -91,17 +91,41 @@ def create_fixture(output_root="artifacts/demo"):
         if not path.exists():
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(content)
-    return evaluate_run(reference, dict(manual=manual, ai_prelabel=prediction, ai_assisted=assisted),
-        root / "runs", config, read_timings(root / "fixture/timings.csv"), metadata,
-        timing_details=timing_breakdown(root / "fixture/timings.csv"), prelabel_seed=seed)
+    if not second_scenario:
+        return evaluate_run(reference, dict(manual=manual, ai_prelabel=prediction, ai_assisted=assisted),
+            root / "runs", config, read_timings(root / "fixture/timings.csv"), metadata,
+            timing_details=timing_breakdown(root / "fixture/timings.csv"), prelabel_seed=seed)
+
+    # Second synthetic scenario for multi-run comparison (tighter AI seed confidence + faster assisted pass).
+    alt_assisted = deepcopy(reference)
+    alt_assisted["annotations"][0]["bbox"][0] += 6  # tighter than baseline anchoring example
+    alt_seed = filter_predictions(prediction, reference, 0.50)
+    alt_csv = StringIO(newline="")
+    alt_writer = csv.DictWriter(alt_csv, fieldnames=["session_id", "annotator", "workflow", "block", "active_seconds", "wall_seconds"])
+    alt_writer.writeheader()
+    for annotator in range(1, 5):
+        for workflow, seconds in (("manual", 100 + annotator * 10), ("ai_assisted", 40 + annotator * 4)):
+            block = f"demo_tuned_A{annotator}_{workflow}"
+            alt_writer.writerow(dict(session_id=block, annotator=f"A{annotator}", workflow=workflow,
+                                     block=block, active_seconds=seconds, wall_seconds=seconds + 15))
+    alt_csv_path = root / "fixture/timings_tuned.csv"
+    alt_csv_bytes = alt_csv.getvalue().encode("utf-8")
+    if not alt_csv_path.exists():
+        alt_csv_path.parent.mkdir(parents=True, exist_ok=True)
+        alt_csv_path.write_bytes(alt_csv_bytes)
+    alt_config = dict(config, cvat_seed_conf=0.50)
+    return evaluate_run(reference, dict(manual=manual, ai_prelabel=prediction, ai_assisted=alt_assisted),
+        root / "runs", alt_config, read_timings(alt_csv_path), metadata,
+        timing_details=timing_breakdown(alt_csv_path), prelabel_seed=alt_seed)
 
 
 # Đọc tham số CLI và thực hiện các bước của công cụ, giữ nguyên thông báo và mã thoát.
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output-root", default="artifacts/demo")
+    parser.add_argument("--second-scenario", action="store_true")
     args = parser.parse_args()
-    print(create_fixture(args.output_root))
+    print(create_fixture(args.output_root, second_scenario=args.second_scenario))
 
 
 if __name__ == "__main__":
