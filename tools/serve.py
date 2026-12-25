@@ -43,7 +43,7 @@ def main():
     parser.add_argument("--port", type=int, default=int(os.environ.get("PORT", "3000")))
     parser.add_argument("--strictPort", action="store_true")
     parser.add_argument("--demo", action="store_true")
-    parser.add_argument("--demo-dir", default="artifacts/demo")
+    parser.add_argument("--demo-dir", default=os.environ.get("ANNOTABENCH_DEMO_DIR", "artifacts/demo"))
     parser.add_argument("--local-review", action="store_true")
     parser.add_argument("--runs-dir", default="artifacts/runs")
     parser.add_argument("--images-dir", default="artifacts/images")

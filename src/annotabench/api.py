@@ -20,7 +20,25 @@ from . import access
 identity_for_request = access.identity
 check_csrf = access.valid_csrf
 
-app = FastAPI(title="AnnotaBench", version="0.1.0")
+OPENAPI_TAGS = [
+    {"name": "Health", "description": "Kiểm tra trạng thái dịch vụ và chế độ vận hành Portal."},
+    {"name": "Auth", "description": "Đăng nhập, đăng xuất và tra cứu phiên làm việc hiện tại."},
+    {"name": "Admin", "description": "Quản lý allowlist thành viên A1–A5 trên Portal (chỉ A5)."},
+    {"name": "Runs & Analytics", "description": "Danh sách run, chỉ số benchmark, so sánh đa run, chẩn đoán lỗi, xác minh SHA-256 và xuất báo cáo (chỉ A5)."},
+    {"name": "Workflow & Automation", "description": "Trạng thái tác nghiệp CVAT, đồng bộ ClickHouse telemetry và khóa Final."},
+    {"name": "Reference & Audit", "description": "Quản lý ground truth COCO theo phiên bản bất biến và xác nhận human audit (chỉ A5)."},
+]
+
+app = FastAPI(
+    title="AnnotaBench",
+    version="0.1.0",
+    description=(
+        "Portal benchmark ba quy trình gán nhãn Manual, AI-prelabel và AI-assisted trên taxonomy 5 lớp × 4 tầng "
+        "với phân quyền fail-closed (A1–A4 / A5), xác minh provenance SHA-256 ba lớp, "
+        "chẩn đoán ma trận nhầm lẫn 5×5 và so sánh đa run."
+    ),
+    openapi_tags=OPENAPI_TAGS,
+)
 app.add_middleware(GZipMiddleware, minimum_size=1000)
 
 
@@ -156,7 +174,7 @@ async def access_control(request, call_next):
 
 
 # Tạo cookie HttpOnly/SameSite strict sau xác thực CVAT; Secure khi dùng HTTPS.
-@app.post("/auth/login")
+@app.post("/auth/login", tags=["Auth"], summary="Đăng nhập bằng tài khoản CVAT và tạo cookie phiên")
 def sign_in(payload: dict, request: Request, response: Response):
     username, password = payload.get("username"), payload.get("password")
     if not isinstance(username, str) or not isinstance(password, str) or len(username)>150 or len(password)>256:
@@ -170,18 +188,18 @@ def sign_in(payload: dict, request: Request, response: Response):
 
 
 # Trả danh tính phiên và URL CVAT cho giao diện làm bài.
-@app.get("/auth/me")
+@app.get("/auth/me", tags=["Auth"], summary="Lấy thông tin tài khoản, vai trò và CSRF token hiện tại")
 def whoami(request: Request):
     return dict({key: request.state.actor[key] for key in ("username", "role", "csrf")}, cvat_url=os.environ.get("ANNOTABENCH_CVAT_PUBLIC", "http://localhost:8080"))
 
 
-@app.get("/admin/members")
+@app.get("/admin/members", tags=["Admin"], summary="Danh sách thành viên được cấp quyền truy cập Portal (A5)")
 def enrolled_members():
     users = access.members()
     return dict(users=users, version=digest(users), roles=access.ROLES)
 
 
-@app.put("/admin/members")
+@app.put("/admin/members", tags=["Admin"], summary="Cập nhật danh sách phân quyền thành viên A1–A5 (A5)")
 def update_members(payload: dict, request: Request):
     with access.MEMBERS_LOCK:
         if payload.get("version") != digest(access.members()):
@@ -194,7 +212,7 @@ def update_members(payload: dict, request: Request):
 
 
 # Thu hồi phiên trong RAM và xóa cookie trình duyệt.
-@app.post("/auth/logout")
+@app.post("/auth/logout", tags=["Auth"], summary="Thu hồi phiên làm việc và xóa cookie trình duyệt")
 def sign_out(request: Request, response: Response):
     access.revoke_session(request.cookies.get(access.COOKIE, ""))
     response.delete_cookie(access.COOKIE, httponly=True, samesite="strict", secure=request.url.scheme == "https")
@@ -215,7 +233,7 @@ def run_folder(run_id):
 
 
 # Cung cấp trạng thái phục vụ và thông tin kết nối công khai.
-@app.get("/health")
+@app.get("/health", tags=["Health"], summary="Kiểm tra trạng thái hoạt động và chế độ demo/local-review")
 def health(request: Request):
     return {"status":"ok", "request_scheme": request.url.scheme,
             "demo_mode": os.environ.get("ANNOTABENCH_DEMO") == "1",
@@ -224,7 +242,7 @@ def health(request: Request):
 
 
 # A1–A4 chỉ thấy task của mình; A5 xem thêm watcher, audit và cấu hình Pilot.
-@app.get("/automation/status")
+@app.get("/automation/status", tags=["Workflow & Automation"], summary="Lấy tiến độ Pilot/Final, danh sách task CVAT và trạng thái watcher")
 def automation_status(request: Request):
     result = {}
     for split in ("pilot", "final"):
@@ -310,7 +328,7 @@ def automation_status(request: Request):
 
 
 # Đồng bộ ClickHouse telemetry của CVAT cho A5; cập nhật telemetry.json và timings.csv cho block đã hoàn tất (khóa 409 sau evaluated).
-@app.post("/automation/telemetry/{split}/sync")
+@app.post("/automation/telemetry/{split}/sync", tags=["Workflow & Automation"], summary="Đồng bộ telemetry từ CVAT ClickHouse vào timings.csv (A5)")
 def sync_telemetry(split: str, payload: dict | None = Body(default=None)):
     if split not in ("pilot", "final"):
         raise HTTPException(404, "Unknown split")
@@ -334,7 +352,7 @@ def sync_telemetry(split: str, payload: dict | None = Body(default=None)):
 
 
 # Cấp nhãn tham chiếu cho A5 qua middleware, tránh rò rỉ tới annotator.
-@app.get("/automation/reference/{split}")
+@app.get("/automation/reference/{split}", tags=["Reference & Audit"], summary="Tải ground truth COCO hiện hành của split (A5)")
 def reference_for_manager(split: str):
     if split not in ("pilot", "final"):
         raise HTTPException(404, "Unknown split")
@@ -345,7 +363,7 @@ def reference_for_manager(split: str):
     return dict(reference=reference, reference_sha256=digest(reference))
 
 
-@app.post("/automation/reference/{split}")
+@app.post("/automation/reference/{split}", tags=["Reference & Audit"], summary="Nhập hoặc cập nhật phiên bản ground truth COCO (A5)")
 def upload_reference(split: str, request: Request, payload: dict = Depends(reference_upload_body)):
     """Import COCO ground truth with optimistic concurrency and immutable history."""
     from .data import validate
@@ -401,7 +419,7 @@ def upload_reference(split: str, request: Request, payload: dict = Depends(refer
 
 
 # Phục vụ ảnh audit trong thư mục cho phép, chặn đường dẫn vượt ra ngoài.
-@app.get("/automation/reference/{split}/{image_id}/file")
+@app.get("/automation/reference/{split}/{image_id}/file", tags=["Reference & Audit"], summary="Trả tệp ảnh phục vụ human audit ground truth (A5)")
 def reference_image(split: str, image_id: int):
     reference = reference_for_manager(split)["reference"]
     selected = next((im for im in reference["images"] if im["id"] == image_id), None)
@@ -414,7 +432,7 @@ def reference_image(split: str, image_id: int):
 
 
 # Ghi xác nhận của người quản lý đúng hash revision; không ký audit thay con người.
-@app.post("/automation/audit/{split}")
+@app.post("/automation/audit/{split}", tags=["Reference & Audit"], summary="Ghi nhận xác nhận human audit bất biến theo SHA-256 (A5)")
 def confirm_reference_audit(split: str, payload: dict, request: Request):
     if split not in ("pilot", "final"):
         raise HTTPException(404, "Unknown split")
@@ -446,7 +464,7 @@ def _confirm_reference_audit(split, payload, request):
 
 
 # Chỉ khóa khi Pilot đã đánh giá và audit còn hiệu lực; đóng băng cấu hình/model/manifest.
-@app.post("/automation/final-lock")
+@app.post("/automation/final-lock", tags=["Workflow & Automation"], summary="Khóa cấu hình, trọng số và manifest cho vòng Final (A5)")
 def lock_final(payload: dict, request: Request):
     with split_writer(AUTOMATION / "pilot"), split_writer(AUTOMATION / "final"):
         return _lock_final(payload, request)
@@ -587,7 +605,7 @@ def _run_data(run_id: str):
 
 
 # Liệt kê run có ID hợp lệ; bỏ qua run lỗi, bổ sung tóm tắt và sắp xếp mới nhất trước.
-@app.get("/runs")
+@app.get("/runs", tags=["Runs & Analytics"], summary="Liệt kê các benchmark run hợp lệ kèm tóm tắt F1 và metadata (A5)")
 def list_runs():
     paths = list(ROOT.glob("*/result.json")) if ROOT.exists() else []
     runs = []
@@ -614,7 +632,7 @@ def list_runs():
 
 
 # Đọc kết quả đã lưu sau kiểm tra run và loại dữ liệu.
-@app.get("/runs/compare")
+@app.get("/runs/compare", tags=["Runs & Analytics"], summary="So sánh hai benchmark run và cảnh báo khác biệt provenance (A5)")
 def compare_two_runs(baseline: str, candidate: str):
     base_result = read_json(run_folder(baseline) / "result.json")
     cand_result = read_json(run_folder(candidate) / "result.json")
@@ -622,7 +640,7 @@ def compare_two_runs(baseline: str, candidate: str):
     return compare_runs(base_result, cand_result)
 
 
-@app.get("/runs/{run_id}/metrics")
+@app.get("/runs/{run_id}/metrics", tags=["Runs & Analytics"], summary="Đọc toàn bộ kết quả result.json của một run (A5)")
 def metrics(run_id: str):
     return read_json(run_folder(run_id) / "result.json")
 
@@ -645,19 +663,19 @@ def _run_diagnostics(run_id: str):
     return _cached_diagnostics(str(folder), tuple((s.st_mtime_ns, s.st_size) for s in stats))
 
 
-@app.get("/runs/{run_id}/diagnostics")
+@app.get("/runs/{run_id}/diagnostics", tags=["Runs & Analytics"], summary="Ma trận nhầm lẫn 5×5, phân tích kích thước COCO và ảnh khó nhất (A5)")
 def diagnostics(run_id: str):
     return _run_diagnostics(run_id)
 
 
-@app.get("/runs/{run_id}/verify")
+@app.get("/runs/{run_id}/verify", tags=["Runs & Analytics"], summary="Xác minh toàn vẹn provenance SHA-256 ba lớp cho run (A5)")
 def verify_run(run_id: str):
     folder = run_folder(run_id)
     from .diagnostics import verify_run_integrity
     return verify_run_integrity(folder)
 
 
-@app.get("/runs/{run_id}/report.md")
+@app.get("/runs/{run_id}/report.md", tags=["Runs & Analytics"], summary="Xuất báo cáo benchmark định dạng Markdown (A5)")
 def report_markdown(run_id: str):
     folder = run_folder(run_id)
     result = read_json(folder / "result.json")
@@ -673,13 +691,13 @@ def report_markdown(run_id: str):
 
 
 # Cung cấp manifest ảnh của run để giao diện chọn ảnh.
-@app.get("/runs/{run_id}/images")
+@app.get("/runs/{run_id}/images", tags=["Runs & Analytics"], summary="Lấy manifest danh sách ảnh trong một run (A5)")
 def images(run_id: str):
     return _run_data(run_id)["images"]
 
 
 # Trả lớp phủ reference và ba workflow cho một ảnh; middleware bảo vệ quyền xem.
-@app.get("/runs/{run_id}/images/{image_id}")
+@app.get("/runs/{run_id}/images/{image_id}", tags=["Runs & Analytics"], summary="Trả annotation, cặp ghép tối ưu và thao tác HITL cho một ảnh (A5)")
 def detail(run_id: str, image_id: int):
     cached = _run_data(run_id)
     image = cached["images_by_id"].get(image_id)
@@ -704,7 +722,7 @@ def detail(run_id: str, image_id: int):
 
 
 # Phục vụ ảnh gốc sau kiểm tra đường dẫn nằm trong thư mục cho phép.
-@app.get("/runs/{run_id}/images/{image_id}/file")
+@app.get("/runs/{run_id}/images/{image_id}/file", tags=["Runs & Analytics"], summary="Trả tệp ảnh gốc của run (A5)")
 def image_file(run_id: str, image_id: int):
     image = _run_data(run_id)["images_by_id"].get(image_id)
     if image is None:

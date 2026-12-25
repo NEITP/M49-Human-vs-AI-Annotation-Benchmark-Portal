@@ -13,7 +13,7 @@ Hệ thống đã hoàn thiện các cổng kỹ thuật từ C-02a–f và các
 - **Dashboard Hallmark Cobalt/Dusk & Telemetry:** Giao diện 3 tab (**Tổng quan**, **Soi nhãn**, **Chi phí**), chuyển đổi theme sáng Cobalt / tối Dusk, lớp phủ TP/FP/FN, lọc theo thành viên (`#annotator-filter`), soi 5 hành động HITL, so sánh 2 workflow song song, giả lập **Cost & ROI** theo quy mô và bảng **Thời gian thao tác từ ClickHouse CVAT (A5)** trên `/workflow.html`.
 - **Downstream & Hậu kiểm:** Runner `downstream-export` / `downstream-train` cho YOLO26n/s kèm kiểm tra chống trùng filename/SHA-256 giữa train và val; ba công cụ hậu kiểm [`tools/analyze_pilot.py`](tools/analyze_pilot.py), [`tools/build_evidence.py`](tools/build_evidence.py), [`tools/build_delivery.py`](tools/build_delivery.py); Docker và CI, giấy phép MIT, Pillow 13.
 
-Bằng chứng phần mềm hiện tại: **497 passed, 0 failed, 0 skipped, 1 warning** (21 file `test_*.py` + 2 script kiểm tra Node JS); **GitHub Actions CI** trên repo `M49` chạy xanh thực tế trên Python 3.12 và Node 20; CVAT thật trong sandbox cô lập có sai số bbox **0.0 px**; đồng thời hỗ trợ chế độ xem cục bộ chỉ đọc `--local-review` cho các run `real` lưu sẵn trong `artifacts/runs/`. Chi tiết và giới hạn xem tại [`docs/validation.md`](docs/validation.md) và [`deliverables/tai-lieu-kiem-thu.md`](deliverables/tai-lieu-kiem-thu.md). Các bước chưa kiểm chứng thực tế gồm đăng nhập từ máy khách Tailscale khác mạng, audit thực tế của A5 qua quy trình Pilot/Final mới, cụm Nuclio COCO-BDD5 sản xuất, bộ KITTI thật, huấn luyện downstream thật và build container thực tế.
+Bằng chứng phần mềm hiện tại: **511 passed, 0 failed, 0 skipped, 1 warning** (25 file `test_*.py` + 2 script kiểm tra Node JS + **1 bộ E2E headless Chrome** `tests/e2e_portal.mjs` trên Desktop `1440px` và Mobile `375px`); **GitHub Actions CI** trên repo `M49` chạy tự động pytest, Chrome E2E và Docker build trên Python 3.12 / Node 20; CVAT thật trong sandbox cô lập có sai số bbox **0.0 px**; đồng thời hỗ trợ chế độ xem cục bộ chỉ đọc `--local-review` cho các run `real` lưu sẵn trong `artifacts/runs/`. Chi tiết và giới hạn xem tại [`docs/validation.md`](docs/validation.md), [`docs/performance-benchmark.md`](docs/performance-benchmark.md) và [`deliverables/tai-lieu-kiem-thu.md`](deliverables/tai-lieu-kiem-thu.md). Các bước chưa kiểm chứng thực tế gồm đăng nhập từ máy khách Tailscale khác mạng, audit thực tế của A5 qua quy trình Pilot/Final mới, cụm Nuclio COCO-BDD5 sản xuất, bộ KITTI thật và huấn luyện downstream thật.
 
 ![Sơ đồ kiến trúc M49 AnnotaBench](deliverables/so-do-kien-truc.svg)
 
@@ -108,7 +108,11 @@ Thư mục [`deliverables/`](deliverables/README.md) lưu giữ bộ tài liệu
 | [`docs/annotation-guide.md`](docs/annotation-guide.md) | Quy ước 5 lớp chuẩn, 4 stratum và quy tắc vẽ/kiểm tra bounding box |
 | [`docs/protocol.md`](docs/protocol.md) | Thiết kế thí nghiệm, công thức matching/AP/correction/Anchoring Bias/IAA/chi phí & downstream |
 | [`docs/automation.md`](docs/automation.md) | Vận hành CVAT, RBAC, ClickHouse telemetry, khóa Final và công cụ hậu kiểm |
-| [`docs/validation.md`](docs/validation.md) | Nhật ký kiểm chứng tự động (497 passed), trạng thái CI và các phần chưa kiểm chứng |
+| [`docs/openapi.json`](docs/openapi.json) | Đặc tả OpenAPI 3.1 xuất tự động từ FastAPI kèm kiểm tra chống lệch schema |
+| [`docs/architecture-diagrams.md`](docs/architecture-diagrams.md) | 5 sơ đồ Mermaid (kiến trúc, RBAC fail-closed, vòng đời, HITL/confusion, xác minh SHA-256 3 lớp) |
+| [`docs/performance-benchmark.md`](docs/performance-benchmark.md) | Benchmark pipeline Pilot/Final, độ trễ API cold/warm LRU và tải đồng thời k6 (20 VUs) |
+| [`docs/defense-runbook.md`](docs/defense-runbook.md) | Kịch bản demo bảo vệ 10–12 phút, demo phát hiện chỉnh sửa artifact và Q&A |
+| [`docs/validation.md`](docs/validation.md) | Nhật ký kiểm chứng tự động, trạng thái CI và các phần chưa kiểm chứng |
 | [`docs/acceptance.md`](docs/acceptance.md) | Checklist nghiệm thu tổng thể và trạng thái bàn giao |
 | [`docs/PROJECT_STRUCTURE_BE_FE.md`](docs/PROJECT_STRUCTURE_BE_FE.md) | Bản đồ cấu trúc Backend, Frontend buildless và điểm cần sửa |
 | [`docs/references.md`](docs/references.md) | Nguồn tài liệu chính thức (paper, toolkit, COCOeval, CVAT/Nuclio, Ultralytics, FastAPI) |

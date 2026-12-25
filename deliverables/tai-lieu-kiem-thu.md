@@ -11,15 +11,16 @@ python -m venv .venv
 .\.venv\Scripts\python.exe tools/serve.py --demo --port 8000
 ```
 
-- **Kết quả kiểm thử tự động hiện hành:** **497 passed, 0 failed, 0 skipped, 1 warning** (`StarletteDeprecationWarning` từ `fastapi/testclient.py` dùng `httpx`) trên **21 file `test_*.py`** + **2 script Node VM**.
-- **GitHub Actions CI:** Workflow [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) (chạy trên `ubuntu-latest` với **Python 3.12** và **Node 20** cho sự kiện `push` lên `main` và `pull_request`) đã chạy thực tế và đạt trạng thái **xanh (`SUCCESS`)** trên repository `NEITP/M49-Human-vs-AI-Annotation-Benchmark-Portal`.
+- **Kết quả kiểm thử tự động hiện hành:** **511 passed, 0 failed, 0 skipped, 1 warning** (`StarletteDeprecationWarning` từ `fastapi/testclient.py` dùng `httpx`) trên **25 file `test_*.py`** + **2 script Node VM**, kèm **E2E headless Chrome** ([`tests/e2e_portal.mjs`](../tests/e2e_portal.mjs)) kiểm tra cả Desktop `1440×900` và Mobile `375×812`.
+- **Kiểm thử tải & hiệu năng:** Xem [`docs/performance-benchmark.md`](../docs/performance-benchmark.md) (k6 20 VUs × 20s: **6.226 requests**, **307,51 req/s**, **0,00% lỗi**, `p95 = 271,72 ms` trên 1 worker `uvicorn`).
+- **GitHub Actions CI:** Workflow [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) chạy trên `ubuntu-latest` với **Python 3.12** và **Node 20** cho mọi nhánh (`push`) và `pull_request`, bao gồm `pytest -q`, E2E headless Chrome và `docker build`.
 
 | Phạm vi kiểm thử | Tệp kiểm thử đại diện |
 | --- | --- |
 | **T1 · Dữ liệu và tham chiếu** | [Taxonomy 5 lớp & 4 tầng](../tests/test_core_unified.py), [Adapter KITTI 2D](../tests/test_kitti.py), [Phiên bản GT](../tests/test_references.py) |
 | **T2 · Quyền, Gateway và khóa Final** | [Phân quyền & RBAC](../tests/test_access.py), [Gia cố phiên & CSRF](../tests/test_access_hardening.py), [CVAT Gateway](../tests/test_cvat_gateway.py), [Khóa Final](../tests/test_c02f_final_lock.py) |
 | **T3 · Ghép hộp, sửa nhãn HITL và 2 ngưỡng** | [Các trường hợp sửa hộp](../tests/test_correction.py), [Hai ngưỡng dự đoán](../tests/test_two_threshold.py), [Downstream & Nuclio](../tests/test_downstream_nuclio.py) |
-| **T4–T5 · Giao diện, Telemetry, Demo & Đóng gói** | [Giao diện Dashboard](../tests/test_dashboard_ui.py), [Demo & Local Review](../tests/test_demo_and_prelabel_eval.py), [API ClickHouse Telemetry](../tests/test_telemetry_api.py), [Benchmark](../tests/test_benchmark.py), [Hậu kiểm & quét bí mật](../tests/test_ops_tools.py) |
+| **T4–T5 · Giao diện, Telemetry, Demo & Đóng gói** | [Giao diện Dashboard](../tests/test_dashboard_ui.py), [Stage 3 UX](../tests/test_stage3_ui.py), [OpenAPI 3.1](../tests/test_openapi.py), [E2E Chrome](../tests/e2e_portal.mjs), [Demo & Local Review](../tests/test_demo_and_prelabel_eval.py), [API ClickHouse Telemetry](../tests/test_telemetry_api.py), [Benchmark](../tests/test_benchmark.py), [Hậu kiểm & quét bí mật](../tests/test_ops_tools.py) |
 
 ## 2. Kịch bản kiểm tra thủ công trên trình duyệt (`--demo`)
 

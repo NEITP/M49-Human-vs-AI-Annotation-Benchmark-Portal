@@ -10,7 +10,8 @@ Phản ánh kiến trúc **M49** hiện hành: taxonomy **5 lớp × 4 tầng** 
 
 - [`dac-ta-he-thong.md`](./dac-ta-he-thong.md): Đặc tả bài toán, 5 ca sử dụng (`T1–T5`), điều kiện nghiệm thu, taxonomy 5 lớp × 4 tầng và phạm vi `--demo` / `--local-review`.
 - [`thiet-ke-he-thong.md`](./thiet-ke-he-thong.md): Luồng dữ liệu từ ảnh đến báo cáo, cách đọc chỉ số (F1, COCO AP, 5 hành động sửa nhãn HITL, Anchoring Bias, IAA, Chi phí/ROI) và ranh giới triển khai của repository.
-- [`tai-lieu-kiem-thu.md`](./tai-lieu-kiem-thu.md): Quy trình chạy kiểm thử cục bộ, kết quả bộ test tự động, trạng thái GitHub Actions CI, kịch bản thử trình duyệt `--demo` và giới hạn bằng chứng.
+- [`tai-lieu-kiem-thu.md`](./tai-lieu-kiem-thu.md): Quy trình chạy kiểm thử cục bộ, kết quả bộ test tự động, E2E headless Chrome, benchmark hiệu năng, trạng thái GitHub Actions CI và giới hạn bằng chứng.
+- **Tài liệu mở rộng (docs/):** [`openapi.json`](../docs/openapi.json) (OpenAPI 3.1) · [`architecture-diagrams.md`](../docs/architecture-diagrams.md) (5 sơ đồ Mermaid) · [`performance-benchmark.md`](../docs/performance-benchmark.md) (Pilot/Final, LRU & k6) · [`defense-runbook.md`](../docs/defense-runbook.md) (kịch bản bảo vệ 10–12 phút).
 - **Sơ đồ kiến trúc:** [`so-do-kien-truc.svg`](./so-do-kien-truc.svg) (vector chính), [`so-do-kien-truc.png`](./so-do-kien-truc.png) (ảnh raster độ phân giải cao), [`so-do-kien-truc.mmd`](./so-do-kien-truc.mmd) (nguồn Mermaid) và [`so-do-kien-truc.dot`](./so-do-kien-truc.dot) (nguồn Graphviz DOT).
 
 ## 2. Báo cáo lưu trữ lịch sử giai đoạn v1.0 (`reports/`)
