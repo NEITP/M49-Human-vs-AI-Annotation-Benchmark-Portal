@@ -1,5 +1,21 @@
 // Apply the saved theme before page paint; storage/DOM may be unavailable in VM checks.
 try { const theme = globalThis.localStorage?.getItem?.("m49-theme"); document.documentElement?.setAttribute?.("data-theme", theme === "dusk" ? "dusk" : "cobalt"); } catch (_) {}
+function wireSecondaryThemeToggle() {
+  const btn = typeof document !== "undefined" ? document.getElementById?.("theme-toggle") : null;
+  if (!btn || btn.onclick) return;
+  const isDuskNow = () => document.documentElement?.getAttribute?.("data-theme") === "dusk";
+  btn.textContent = isDuskNow() ? "Cobalt" : "Dusk";
+  btn.onclick = () => {
+    const dusk = !isDuskNow();
+    document.documentElement?.setAttribute?.("data-theme", dusk ? "dusk" : "cobalt");
+    try { globalThis.localStorage?.setItem?.("m49-theme", dusk ? "dusk" : "cobalt"); } catch (_) {}
+    btn.textContent = dusk ? "Cobalt" : "Dusk";
+  };
+}
+if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", wireSecondaryThemeToggle);
+  else wireSecondaryThemeToggle();
+}
 // Dịch lỗi API, không đưa chi tiết nội bộ lên giao diện.
 function m49ErrorMessage(value) {
   const detail = String(value || "");

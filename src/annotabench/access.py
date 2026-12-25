@@ -70,16 +70,33 @@ def enrollment_configured():
     return access_path().is_file()
 
 
+def revoke_session(token):
+    """Thread-safe revocation of a single session token."""
+    if not token:
+        return
+    key = hashlib.sha256(token.encode()).hexdigest()
+    with LOCK:
+        SESSIONS.pop(key, None)
+
+
 # Xác thực trực tiếp với CVAT rồi đối chiếu danh tính đã đăng ký.
 def login(username, password, address):
     from .automation import CVAT
     from fastapi import HTTPException
+    now = time.monotonic()
     with LOCK:
+        # Dọn IP cũ quá 60s để tránh phình bộ nhớ khi bị quét brute-force.
+        for ip in list(ATTEMPTS):
+            kept = [t for t in ATTEMPTS[ip] if now - t < 60]
+            if kept:
+                ATTEMPTS[ip] = kept
+            else:
+                del ATTEMPTS[ip]
         # Giới hạn 8 lần/phút theo địa chỉ, kể cả tài khoản không tồn tại, để giảm brute-force.
-        recent = [t for t in ATTEMPTS.get(address, []) if time.monotonic()-t < 60]
+        recent = ATTEMPTS.get(address, [])
         if len(recent) >= 8:
             raise HTTPException(429, "Too many login attempts; wait one minute")
-        ATTEMPTS[address] = recent + [time.monotonic()]
+        ATTEMPTS[address] = recent + [now]
     allowed = members().get(username)
     if not allowed:
         raise HTTPException(401, "Invalid credentials or account not enrolled")

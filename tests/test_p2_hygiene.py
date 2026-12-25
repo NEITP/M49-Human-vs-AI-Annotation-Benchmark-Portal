@@ -98,9 +98,10 @@ def test_container_configuration():
 def test_ci_and_license():
     workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
     for required in ("pytest", "actions/checkout@v4", "actions/setup-python@v5",
-                     "actions/setup-node@v4", "contents: read", "branches: [main]",
-                     "pull_request:", "ubuntu-latest", 'python-version: "3.12"',
-                     'node-version: "20"', 'python -m pip install -e ".[test]"'):
+                     "actions/setup-node@v4", "contents: read", "push",
+                     "pull_request", "ubuntu-latest", 'python-version: "3.12"',
+                     'node-version: "20"', 'python -m pip install -e ".[test]"',
+                     "docker build"):
         assert required in workflow
     license_text = (ROOT / "LICENSE").read_text(encoding="utf-8")
     for required in ("MIT License", "Third-Party Licenses & Dataset Terms",

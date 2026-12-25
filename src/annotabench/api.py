@@ -92,6 +92,26 @@ async def access_control(request, call_next):
         )
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        if path in ("/docs", "/redoc", "/openapi.json") or path.startswith(("/docs/", "/redoc/")):
+            response.headers["Content-Security-Policy"] = (
+                "default-src 'self'; "
+                "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
+                "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://fonts.googleapis.com; "
+                "img-src 'self' data: https://fastapi.tiangolo.com https://cdn.jsdelivr.net; "
+                "font-src 'self' https://fonts.gstatic.com; "
+                "object-src 'none'; frame-ancestors 'none'; base-uri 'self'"
+            )
+        else:
+            response.headers["Content-Security-Policy"] = (
+                "default-src 'self'; "
+                "script-src 'self'; "
+                "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+                "img-src 'self' data: blob:; "
+                "font-src 'self' https://fonts.gstatic.com; "
+                "connect-src 'self'; "
+                "object-src 'none'; frame-ancestors 'none'; base-uri 'self'"
+            )
         return response
 
     public = {"/health", "/login.html", "/login.js", "/style.css", "/auth/login"}
@@ -143,7 +163,8 @@ def sign_in(payload: dict, request: Request, response: Response):
         raise HTTPException(422, "Username and password required")
     if not username.strip() or not password:
         raise HTTPException(422, "Username and password required")
-    session, actor = access.login(username.strip(), password, request.client.host)
+    client_host = request.client.host if request.client else "unknown"
+    session, actor = access.login(username.strip(), password, client_host)
     response.set_cookie(access.COOKIE, session, httponly=True, samesite="strict", secure=request.url.scheme == "https", max_age=4*3600)
     return {key: actor[key] for key in ("username", "role", "csrf")}
 
@@ -175,8 +196,7 @@ def update_members(payload: dict, request: Request):
 # Thu hồi phiên trong RAM và xóa cookie trình duyệt.
 @app.post("/auth/logout")
 def sign_out(request: Request, response: Response):
-    import hashlib
-    access.SESSIONS.pop(hashlib.sha256(request.cookies.get(access.COOKIE, "").encode()).hexdigest(), None)
+    access.revoke_session(request.cookies.get(access.COOKIE, ""))
     response.delete_cookie(access.COOKIE, httponly=True, samesite="strict", secure=request.url.scheme == "https")
     return {"status": "signed_out"}
 
@@ -504,8 +524,39 @@ def _lock_final(payload, request):
 
 
 @functools.lru_cache(maxsize=128)
+def _cached_run_summary(path: str, mtime_ns: int, size: int, ref_mtime_ns: int, ref_size: int):
+    result_path = Path(path)
+    data = read_json(result_path)
+    metrics = data.get("metrics") or {}
+    manual_m = metrics.get("manual") or {}
+    assisted_m = metrics.get("ai_assisted") or {}
+    image_count = (manual_m.get("resources") or {}).get("image_count")
+    dataset = None
+    split = None
+    ref_path = result_path.parent / "reference.json"
+    if ref_size >= 0 and ref_path.is_file():
+        try:
+            ref_data = read_json(ref_path)
+            info = ref_data.get("info") or {}
+            dataset = info.get("dataset")
+            split = info.get("split")
+            if image_count is None and isinstance(ref_data.get("images"), list):
+                image_count = len(ref_data["images"])
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+    return dict(
+        data_kind=data["data_kind"],
+        image_count=image_count,
+        dataset=dataset,
+        split=split,
+        f1_manual=(manual_m.get("overall") or {}).get("f1"),
+        f1_ai_assisted=(assisted_m.get("overall") or {}).get("f1"),
+        modified_at=datetime.fromtimestamp(mtime_ns / 1e9, tz=timezone.utc).isoformat(),
+    )
+
+
 def _cached_data_kind(path: str, mtime_ns: int, size: int):
-    return read_json(Path(path))["data_kind"]
+    return _cached_run_summary(path, mtime_ns, size, -1, -1)["data_kind"]
 
 
 @functools.lru_cache(maxsize=32)
@@ -535,19 +586,31 @@ def _run_data(run_id: str):
     return _cached_run(str(folder), tuple((s.st_mtime_ns, s.st_size) for s in stats))
 
 
-# Liệt kê run có ID hợp lệ; demo chỉ hiển thị dữ liệu tổng hợp.
+# Liệt kê run có ID hợp lệ; bỏ qua run lỗi, bổ sung tóm tắt và sắp xếp mới nhất trước.
 @app.get("/runs")
 def list_runs():
-    paths = sorted(ROOT.glob("*/result.json")) if ROOT.exists() else []
+    paths = list(ROOT.glob("*/result.json")) if ROOT.exists() else []
     runs = []
     for path in paths:
-        if re.fullmatch(r"[a-f0-9]{64}", path.parent.name):
+        if not re.fullmatch(r"[a-f0-9]{64}", path.parent.name):
+            continue
+        try:
             stat = path.stat()
-            runs.append(dict(run_id=path.parent.name, data_kind=_cached_data_kind(
-                str(path), stat.st_mtime_ns, stat.st_size)))
+            ref_path = path.parent / "reference.json"
+            if ref_path.is_file():
+                ref_stat = ref_path.stat()
+                ref_mtime_ns, ref_size = ref_stat.st_mtime_ns, ref_stat.st_size
+            else:
+                ref_mtime_ns, ref_size = -1, -1
+            summary = _cached_run_summary(str(path), stat.st_mtime_ns, stat.st_size, ref_mtime_ns, ref_size)
+            runs.append((stat.st_mtime_ns, dict(run_id=path.parent.name, **summary)))
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    runs.sort(key=lambda pair: (-pair[0], pair[1]["run_id"]))
+    items = [item for _, item in runs]
     if os.environ.get("ANNOTABENCH_DEMO") == "1":
-        runs = [run for run in runs if run["data_kind"] == "synthetic_fixture"]
-    return runs
+        items = [run for run in items if run["data_kind"] == "synthetic_fixture"]
+    return items
 
 
 # Đọc kết quả đã lưu sau kiểm tra run và loại dữ liệu.

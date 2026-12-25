@@ -212,10 +212,10 @@ if (scenario === 'full') {
   assert.match(nodes['kpi-cards'].textContent, /0\.250 \/ 0\.200/);
   assert.equal(rows('metrics')[1][6], '—');
   assert.equal(rows('metrics')[0][8], '60.000 VND');
-  assert.equal(nodes.metrics.children[2].children[3].className, 'best-value');
-  for (const row of nodes.metrics.children) assert.equal(row.children[1].className, 'best-value');
-  assert.equal(nodes.metrics.children[2].children[6].className, 'best-value');
-  assert.notEqual(nodes.metrics.children[1].children[6].className, 'best-value');
+  assert.equal(nodes.metrics.children[2].children[3].className, 'num-col best-value');
+  for (const row of nodes.metrics.children) assert.equal(row.children[1].className, 'num-col best-value');
+  assert.equal(nodes.metrics.children[2].children[6].className, 'num-col best-value');
+  assert.notEqual(nodes.metrics.children[1].children[6].className, 'num-col best-value');
   assert.ok(vm.runInContext('buildSummaryCsv(current,"overall")', context).includes('"ai_prelabel","0.8","0.75","0.774","0.9","0.6","0"'));
   fixture.metrics.ai_assisted.overall.f1 = .7; render(fixture);
   assert.match(nodes['kpi-cards'].textContent, /-0\.074/);

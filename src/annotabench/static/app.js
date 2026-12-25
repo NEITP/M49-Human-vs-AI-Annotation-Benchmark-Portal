@@ -536,7 +536,7 @@ function render() {
       (quality || (["manual", "ai_assisted"].includes(item.key) && item.values[column] > 0)));
     if (eligible.length < 2) continue;
     const best = (quality ? Math.max : Math.min)(...eligible.map(item => item.values[column]));
-    for (const item of eligible) if (item.values[column] === best) item.row.children[column + 1].className = "best-value";
+    for (const item of eligible) if (item.values[column] === best) item.row.children[column + 1].className = "num-col best-value";
   }
   const c = current.correction ?? {};
   $("correction").textContent =
@@ -638,6 +638,7 @@ let comparisonChosen = false;
 async function draw() {
   const request = ++imageRequest;
   $("gt").disabled = $("error-mode").checked;
+  if ($("action-mode")) $("action-mode").disabled = $("error-mode").checked || $("workflow").value !== "ai_assisted";
   for (const kind of ["tp", "fp", "fn"]) $("filter-" + kind).disabled = !$("error-mode").checked;
   const comparing = $("compare-mode").checked;
   $("compare-pane").hidden = !comparing;
@@ -653,6 +654,7 @@ async function draw() {
     workflow = $("workflow").value;
   renderImageMetrics(id, workflow);
   if (comparing) renderImageMetrics(id, comparison, "image-metrics-compare");
+  else if ($("image-metrics-compare")) $("image-metrics-compare").textContent = "";
   if (!current || !id) {
     if (current && runImages.length) {
       for (const canvas of comparing ? [$("canvas"), $("canvas-compare")] : [$("canvas")]) {
@@ -837,7 +839,8 @@ json("/runs")
     for (const r of runs) {
       const option = document.createElement("option");
       option.value = r.run_id;
-      option.textContent = `${r.data_kind} · ${r.run_id.slice(0, 12)}`;
+      const meta = [r.dataset, r.split, Number.isInteger(r.image_count) ? `${r.image_count} ảnh` : null].filter(Boolean).join(" · ");
+      option.textContent = `${r.data_kind}${meta ? " · " + meta : ""} · ${r.run_id.slice(0, 12)}`;
       $("run").append(option);
     }
     $("status").textContent = runs.length

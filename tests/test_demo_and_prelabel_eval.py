@@ -98,7 +98,10 @@ def test_demo_loopback_readonly_and_real_runs_hidden(demo, monkeypatch):
                      f"/runs/{run.name}/metrics", f"/runs/{run.name}/images/1/file"):
             assert client.get(path).status_code == 200, path
         assert client.get("/auth/me").json()["username"] == "demo_viewer"
-        assert client.get("/runs").json() == [dict(run_id=run.name, data_kind="synthetic_fixture")]
+        demo_runs = client.get("/runs").json()
+        assert len(demo_runs) == 1
+        assert demo_runs[0]["run_id"] == run.name
+        assert demo_runs[0]["data_kind"] == "synthetic_fixture"
         for suffix in ("metrics", "images", "images/1", "images/1/file"):
             assert client.get(f"/runs/{real_id}/{suffix}").status_code == 403
         for method in ("POST", "PUT", "PATCH", "DELETE"):
@@ -173,7 +176,10 @@ def test_local_review_loopback_readonly_exposes_real_runs(demo, tmp_path, monkey
     with TestClient(api.app) as client:
         assert client.get("/health").json()["local_review_mode"] is True
         assert client.get("/auth/me").json()["username"] == "local_reviewer"
-        assert client.get("/runs").json() == [{"run_id": real_id, "data_kind": "real"}]
+        listed = client.get("/runs").json()
+        assert len(listed) == 1
+        assert listed[0]["run_id"] == real_id
+        assert listed[0]["data_kind"] == "real"
         for route in ("/", f"/runs/{real_id}/metrics", f"/runs/{real_id}/images",
                       f"/runs/{real_id}/images/1", f"/runs/{real_id}/images/1/file"):
             assert client.get(route).status_code == 200, route

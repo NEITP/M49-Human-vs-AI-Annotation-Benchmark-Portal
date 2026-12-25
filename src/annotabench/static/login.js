@@ -85,3 +85,18 @@ document.getElementById("login").onsubmit = async (event) => {
     button.disabled = false;
   }
 };
+try {
+  const saved = globalThis.localStorage?.getItem?.("m49-theme");
+  document.documentElement?.setAttribute?.("data-theme", saved === "dusk" ? "dusk" : "cobalt");
+  const toggle = document.getElementById?.("theme-toggle");
+  if (toggle) {
+    const isDusk = () => document.documentElement?.getAttribute?.("data-theme") === "dusk";
+    toggle.textContent = isDusk() ? "Cobalt" : "Dusk";
+    toggle.onclick = () => {
+      const dusk = !isDusk();
+      document.documentElement?.setAttribute?.("data-theme", dusk ? "dusk" : "cobalt");
+      try { globalThis.localStorage?.setItem?.("m49-theme", dusk ? "dusk" : "cobalt"); } catch (_) {}
+      toggle.textContent = dusk ? "Cobalt" : "Dusk";
+    };
+  }
+} catch (_) {}
