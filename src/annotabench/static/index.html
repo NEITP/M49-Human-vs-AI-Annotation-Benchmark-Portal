@@ -20,10 +20,11 @@
           </select>
         </label>
         <p id="status" role="status">Đang tải danh sách…</p>
+        <p id="integrity-badge" class="integrity-badge" role="status">Chưa kiểm tra provenance</p>
       </section>
       <nav class="subnav" aria-label="Điều hướng kết quả">
         <a href="#comparison">Tổng quan</a><a href="#timeofday-section">Theo lớp &amp; thời gian</a><a href="#timing-section">Timing</a><a href="#viewer">Xem nhãn</a>
-        <a href="#stratum-section">Theo tầng &amp; sửa nhãn</a><a href="#roi-section">Giả lập chi phí</a>
+        <a href="#stratum-section">Theo tầng &amp; sửa nhãn</a><a href="#diagnostics-section">Chẩn đoán lỗi</a><a href="#roi-section">Giả lập chi phí</a>
       </nav>
       <section id="comparison" class="cut-panel">
         <div class="cut-panel stat-strip" id="kpi-cards" aria-live="polite"></div>
@@ -161,9 +162,64 @@
             <tbody id="block-timing-body"></tbody>
           </table>
         </div>
-        </div><div class="download-actions">
+        </div>
+        <section id="run-compare-panel" class="cut-panel panel-pad" hidden>
+          <div class="section-head-row">
+            <h2>So sánh hai benchmark run</h2>
+            <label>So với run
+              <select id="compare-run">
+                <option value="">Chọn run để đối chiếu</option>
+              </select>
+            </label>
+          </div>
+          <p id="run-compare-warning" class="compare-warning" role="status" hidden></p>
+          <div id="run-compare-summary" class="stat-strip stat-strip--3"></div>
+          <div class="table">
+            <table class="ledger-table">
+              <thead>
+                <tr>
+                  <th>Workflow</th>
+                  <th>Δ Precision</th>
+                  <th>Δ Recall</th>
+                  <th>Δ F1@.50</th>
+                  <th>Δ mAP .50–.95</th>
+                  <th>Δ Giây người/ảnh</th>
+                  <th>Δ Chi phí</th>
+                </tr>
+              </thead>
+              <tbody id="run-compare-body"></tbody>
+            </table>
+          </div>
+        </section>
+        <section id="diagnostics-section" class="cut-panel panel-pad">
+          <div class="section-head-row">
+            <h2>Chẩn đoán lỗi &amp; phân tích theo kích thước</h2>
+            <label>Workflow phân tích
+              <select id="diag-workflow">
+                <option value="ai_assisted">AI-assisted</option>
+                <option value="manual">Manual</option>
+                <option value="ai_prelabel">AI-prelabel</option>
+              </select>
+            </label>
+          </div>
+          <div class="grid-2">
+            <article class="cut-panel panel-pad">
+              <h3>Ma trận nhầm lẫn 5×5 (IoU ≥ 0.50)</h3>
+              <div class="table" id="confusion-matrix">Chọn run để xem ma trận nhầm lẫn.</div>
+              <p id="top-confusions" class="muted"></p>
+            </article>
+            <article class="cut-panel panel-pad">
+              <h3>Chất lượng F1@.50 theo kích thước vật thể (COCO)</h3>
+              <div id="scale-chart">Chọn run để xem phân tích kích thước.</div>
+            </article>
+          </div>
+          <h3>Khung hình khó nhất (nhấn để soi nhãn)</h3>
+          <div id="hardest-frames" class="hardest-list">Chọn run để xem danh sách ảnh khó nhất.</div>
+        </section>
+        <div class="download-actions">
           <button class="key" id="download">Tải kết quả JSON</button>
           <button class="key key--primary" id="download-csv">Tải bảng CSV</button>
+          <button class="key" id="download-md" type="button">Tải báo cáo Markdown</button>
         </div>
       </section>
               <section id="roi-section" class="cut-panel" hidden><div class="panel-head"><h2>Giả lập chi phí &amp; ROI theo quy mô</h2></div><div class="cost-grid"><aside class="cost-controls"><h3>Tham số Giả lập</h3><div class="field-group"><div class="field-head"><label for="sim-human-rate">Đơn giá người (VND/giờ)</label><span id="sim-human-rate-val"></span></div><input id="sim-human-rate" class="range-input" type="range" min="20000" max="500000" step="5000" value="100000"></div><div class="field-group"><div class="field-head"><label for="sim-machine-rate">Đơn giá máy (VND/giờ)</label><span id="sim-machine-rate-val"></span></div><input id="sim-machine-rate" class="range-input" type="range" min="1000" max="100000" step="1000" value="10000"></div><div class="field-group"><div class="field-head"><label for="sim-scale">Quy mô (ảnh)</label><span id="sim-scale-val"></span></div><input id="sim-scale" class="range-input" type="range" min="1000" max="100000" step="1000" value="50000"></div><p id="roi-status" role="status">Chọn run để giả lập chi phí theo quy mô.</p></aside><div class="cost-main"><div class="panel-pad"><div id="roi-chart"></div></div><div class="cost-summary-strip" id="roi-summary"></div></div></div></section>
@@ -212,6 +268,14 @@
             Khi bật màu lỗi, lớp phủ hiển thị cả hộp bỏ sót dù tắt nhãn tham
             chiếu. Lớp phủ và thống kê dùng chung cách ghép một đối một của bộ chấm điểm.
           </p>
+        </div>
+        <div class="zoom-bar">
+          <span class="muted">Thu phóng khung ảnh</span>
+          <button class="key" id="zoom-out" type="button" aria-label="Thu nhỏ">−</button>
+          <span id="zoom-level" role="status">100%</span>
+          <button class="key" id="zoom-in" type="button" aria-label="Phóng to">+</button>
+          <button class="key" id="zoom-reset" type="button">100%</button>
+          <button class="key" id="download-png" type="button">Tải ảnh PNG</button>
         </div>
         <div class="graphite-canvas"><div class="canvas-grid" id="canvas-grid">
             <div>

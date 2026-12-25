@@ -9,7 +9,12 @@ const names = ["car", "heavy_vehicle", "pedestrian", "two_wheeler", "traffic_lig
 let current = null;
 let imageRequest = 0;
 let runRequest = 0;
+let compareRequest = 0;
 let runImages = [], orderedImages = [];
+let runsList = [];
+let currentDiagnostics = null;
+let currentVerify = null;
+let canvasZoom = 100;
 function setActiveTab(tab) {
   const sections = {dashboard: "comparison", inspector: "viewer", cost: "roi-section"};
   if (!sections[tab]) tab = "dashboard";
@@ -548,6 +553,256 @@ function render() {
   renderSummaryCharts();
   renderResearch(); renderStrata(); renderRoiSimulator();
 }
+function signedNum(value, digits = 3) {
+  return valid(value) ? `${value >= 0 ? "+" : ""}${number(value, digits)}` : "N/A";
+}
+function renderIntegrity(data) {
+  const badge = $("integrity-badge");
+  if (!badge) return;
+  if (data?.verdict === "VERIFIED") {
+    badge.textContent = "✓ Provenance SHA-256 hợp lệ";
+    badge.className = "integrity-badge integrity-ok";
+    const layers = data.layers || {};
+    badge.title = `files_present=${Boolean(layers.files_present)} · artifact_hashes_match=${Boolean(layers.artifact_hashes_match)} · run_id_matches=${Boolean(layers.run_id_matches)}`;
+  } else if (data?.verdict) {
+    const count = Array.isArray(data.mismatches) ? data.mismatches.length : 0;
+    badge.textContent = `⚠ Phát hiện sai lệch artifact (${count})`;
+    badge.className = "integrity-badge integrity-bad";
+    badge.title = (data.mismatches || []).join(", ");
+  } else {
+    badge.textContent = "Chưa kiểm tra provenance";
+    badge.className = "integrity-badge";
+    badge.title = "";
+  }
+}
+function renderRunComparison(data) {
+  const warning = $("run-compare-warning");
+  const summary = $("run-compare-summary");
+  const body = $("run-compare-body");
+  if (!warning || !summary || !body) return;
+  summary.replaceChildren();
+  body.replaceChildren();
+  if (!data || typeof data !== "object" || Array.isArray(data) || !data.workflows) {
+    warning.hidden = true;
+    warning.textContent = "";
+    emptyTable(body, 7, "Chọn một run thứ hai để xem chênh lệch.");
+    return;
+  }
+  const warns = Array.isArray(data.provenance_diff?.warnings) ? data.provenance_diff.warnings : [];
+  warning.hidden = warns.length === 0;
+  warning.textContent = warns.join(" ");
+  const aiDeltaF1 = data.workflows?.ai_assisted?.delta?.f1;
+  const speedDelta = data.speedup?.delta;
+  const corrDelta = data.correction?.correction_rate_delta;
+  const anchDelta = data.anchoring_bias?.delta;
+  const cards = [
+    ["ΔF1 AI-assisted", signedNum(aiDeltaF1), `Run so sánh − run gốc (${(data.candidate_run_id || "").slice(0, 8)})`],
+    ["ΔSpeedup", valid(speedDelta) ? `${signedNum(speedDelta, 2)}×` : "N/A", `Gốc ${number(data.speedup?.baseline, 2)}× → So sánh ${number(data.speedup?.candidate, 2)}×`],
+    ["ΔCorrection / ΔAnchoring", `${signedNum(corrDelta)} / ${signedNum(anchDelta)}`, `Thay đổi cấu hình: ${Object.keys(data.provenance_diff?.changed_config || {}).length}`],
+  ];
+  for (const [label, value, sub] of cards) {
+    const card = document.createElement("article");
+    card.className = "stat-cell";
+    const h = document.createElement("h3"); h.className = "stat-label"; h.textContent = label;
+    const s = document.createElement("strong"); s.className = "stat-figure"; s.textContent = value;
+    const p = document.createElement("p"); p.className = "stat-sub"; p.textContent = sub;
+    card.append(h, s, p);
+    summary.append(card);
+  }
+  for (const wf of Object.keys(labels)) {
+    const d = data.workflows?.[wf]?.delta || {};
+    tableRow(body, [
+      workflowLabel(wf),
+      signedNum(d.precision),
+      signedNum(d.recall),
+      signedNum(d.f1),
+      signedNum(d.map_50_95),
+      signedNum(d.human_seconds_per_image, 2),
+      signedNum(d.cost, 0),
+    ]);
+  }
+}
+function updateCompareRunOptions() {
+  const panel = $("run-compare-panel");
+  const select = $("compare-run");
+  if (!panel || !select) return;
+  const activeRun = $("run")?.value || "";
+  const others = runsList.filter((r) => r.run_id && r.run_id !== activeRun);
+  panel.hidden = runsList.length < 2;
+  const previous = select.value;
+  select.replaceChildren();
+  const blank = document.createElement("option");
+  blank.value = "";
+  blank.textContent = "Chọn run để đối chiếu";
+  select.append(blank);
+  for (const r of others) {
+    const opt = document.createElement("option");
+    opt.value = r.run_id;
+    const meta = [r.dataset, r.split, Number.isInteger(r.image_count) ? `${r.image_count} ảnh` : null].filter(Boolean).join(" · ");
+    opt.textContent = `${r.data_kind}${meta ? " · " + meta : ""} · ${r.run_id.slice(0, 12)}`;
+    select.append(opt);
+  }
+  select.value = others.some((r) => r.run_id === previous) ? previous : "";
+  if (!select.value) renderRunComparison(null);
+}
+async function loadRunComparison() {
+  const base = $("run")?.value;
+  const cand = $("compare-run")?.value;
+  if (!base || !cand) { renderRunComparison(null); return; }
+  const req = ++compareRequest;
+  try {
+    const data = await json(`/runs/compare?baseline=${encodeURIComponent(base)}&candidate=${encodeURIComponent(cand)}`);
+    if (req !== compareRequest) return;
+    renderRunComparison(data);
+  } catch {
+    if (req !== compareRequest) return;
+    renderRunComparison(null);
+  }
+}
+function renderScaleChart() {
+  const chart = $("scale-chart");
+  if (!chart) return;
+  const scaleData = currentDiagnostics?.by_scale;
+  if (!scaleData || typeof scaleData !== "object") {
+    chart.textContent = "Chưa có dữ liệu phân tích kích thước.";
+    return;
+  }
+  const bands = [["small", "Small (<32²)"], ["medium", "Medium (32²–96²)"], ["large", "Large (≥96²)"]];
+  const svg = svgEl("svg", {viewBox: "0 0 660 260", role: "img", "aria-label": "F1@.50 theo kích thước vật thể COCO"});
+  qualityAxes(svg, 210, 180, 648);
+  let hasData = false;
+  bands.forEach(([band, label], group) => {
+    const center = 148 + group * 195;
+    svg.append(svgEl("text", {x: center, y: 235, "text-anchor": "middle"}, label));
+    Object.keys(labels).forEach((wf, col) => {
+      const f1 = scaleData[wf]?.[band]?.f1;
+      if (!valid(f1)) return;
+      hasData = true;
+      const x = center - 42 + col * 30;
+      const y = 210 - f1 * 180;
+      const bar = svgEl("rect", {x, y, width: 22, height: Math.max(1, f1 * 180), rx: 2, fill: workflowColors[wf], class: "svg-bar"});
+      bar.append(svgEl("title", {}, `${label} · ${labels[wf]} · F1 ${number(f1)}`));
+      svg.append(bar, svgEl("text", {x: x + 11, y: y - 6, "text-anchor": "middle", class: "svg-val"}, barVal(f1)));
+    });
+  });
+  if (!hasData) { chart.textContent = "Chưa có dữ liệu phân tích kích thước."; return; }
+  chart.replaceChildren(svg, chartLegend());
+}
+function renderDiagnostics() {
+  const cmBox = $("confusion-matrix");
+  const topBox = $("top-confusions");
+  const hardestBox = $("hardest-frames");
+  if (!cmBox || !topBox || !hardestBox) return;
+  const wf = $("diag-workflow")?.value || "ai_assisted";
+  renderScaleChart();
+  const cm = currentDiagnostics?.confusion_matrix?.[wf];
+  if (!cm || !Array.isArray(cm.matrix) || !Array.isArray(cm.classes)) {
+    cmBox.textContent = "Chưa có dữ liệu ma trận nhầm lẫn.";
+    topBox.textContent = "";
+  } else {
+    const table = document.createElement("table");
+    table.className = "ledger-table confusion-table";
+    const thead = document.createElement("thead");
+    const hrow = document.createElement("tr");
+    for (const h of ["GT \\ Pred", ...cm.classes, "Bỏ sót (FN)", "Dư (FP)"]) {
+      const th = document.createElement("th");
+      th.textContent = h;
+      hrow.append(th);
+    }
+    thead.append(hrow);
+    const tbody = document.createElement("tbody");
+    cm.classes.forEach((cls, r) => {
+      const row = document.createElement("tr");
+      const labelCell = document.createElement("td");
+      labelCell.textContent = cls;
+      row.append(labelCell);
+      const counts = cm.matrix[r] || [];
+      const rowMax = Math.max(1, ...counts.map((v) => Number(v) || 0));
+      cm.classes.forEach((_, c) => {
+        const val = Number(counts[c]) || 0;
+        const td = document.createElement("td");
+        td.textContent = String(val);
+        td.className = "num-col" + (r === c ? " cm-diag" : val > 0 ? " cm-off" : "");
+        if (val > 0) {
+          const alpha = (0.14 + 0.36 * (val / rowMax)).toFixed(2);
+          td.style.background = r === c ? `rgba(22, 163, 74, ${alpha})` : `rgba(220, 38, 38, ${alpha})`;
+        }
+        row.append(td);
+      });
+      const fnTd = document.createElement("td");
+      fnTd.className = "num-col";
+      fnTd.textContent = String(cm.missed?.[r] ?? 0);
+      const fpTd = document.createElement("td");
+      fpTd.className = "num-col";
+      fpTd.textContent = String(cm.extra?.[r] ?? 0);
+      row.append(fnTd, fpTd);
+      tbody.append(row);
+    });
+    table.append(thead, tbody);
+    cmBox.replaceChildren(table);
+    const top = (currentDiagnostics?.top_confusions?.[wf] || []).slice(0, 3);
+    topBox.textContent = top.length
+      ? "Nhầm lẫn phổ biến nhất: " + top.map((c) => `${c.true_class} → ${c.predicted_class} (${c.count})`).join(" · ")
+      : "Không có nhầm lẫn giữa các lớp ở ngưỡng IoU 0.50.";
+  }
+  hardestBox.replaceChildren();
+  const rows = currentDiagnostics?.hardest_images?.[wf] || [];
+  if (!rows.length) {
+    hardestBox.textContent = "Chưa có danh sách khung hình khó nhất.";
+    return;
+  }
+  for (const item of rows.slice(0, 8)) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "hardest-item";
+    const title = document.createElement("strong");
+    title.textContent = item.file_name || `Ảnh #${item.image_id}`;
+    const meta = document.createElement("span");
+    meta.className = "muted";
+    meta.textContent = `${item.stratum || "N/A"} · F1 ${number(item.f1)} · FN ${number(item.fn, 0)} · FP ${number(item.fp, 0)}`;
+    btn.append(title, meta);
+    btn.onclick = () => {
+      setActiveTab("inspector");
+      if ($("workflow")) $("workflow").value = wf;
+      const inCurrent = orderedImages.some((im) => String(im.id) === String(item.image_id));
+      if (!inCurrent) {
+        if ($("stratum-filter")) $("stratum-filter").value = "all";
+        if ($("annotator-filter")) $("annotator-filter").value = "all";
+      }
+      updateImageOptions();
+      if ($("image")) $("image").value = String(item.image_id);
+      return draw();
+    };
+    hardestBox.append(btn);
+  }
+}
+function loadRunExtras(id, request) {
+  currentDiagnostics = null;
+  currentVerify = null;
+  renderIntegrity(null);
+  renderDiagnostics();
+  Promise.allSettled([json(`/runs/${id}/verify`), json(`/runs/${id}/diagnostics`)]).then(([verRes, diagRes]) => {
+    if (request !== runRequest || id !== $("run")?.value) return;
+    if (verRes.status === "fulfilled" && verRes.value && typeof verRes.value === "object" && !Array.isArray(verRes.value)) {
+      currentVerify = verRes.value;
+      renderIntegrity(currentVerify);
+    }
+    if (diagRes.status === "fulfilled" && diagRes.value && typeof diagRes.value === "object" && !Array.isArray(diagRes.value)) {
+      currentDiagnostics = diagRes.value;
+      renderDiagnostics();
+    }
+  }).catch(() => {});
+}
+function applyZoom(nextZoom) {
+  canvasZoom = Math.max(50, Math.min(300, Math.round(nextZoom)));
+  if ($("zoom-level")) $("zoom-level").textContent = `${canvasZoom}%`;
+  for (const id of ["canvas", "canvas-compare"]) {
+    const el = $(id);
+    if (!el || !el.style) continue;
+    el.style.width = `${canvasZoom}%`;
+    el.style.maxWidth = canvasZoom > 100 ? "none" : "100%";
+  }
+}
 $("run").onchange = async () => {
   const request = ++runRequest;
   ++imageRequest;
@@ -561,6 +816,8 @@ $("run").onchange = async () => {
     for(const [id,key] of [["sim-human-rate","human_hourly_rate"],["sim-machine-rate","machine_hourly_rate"]]) { const v=current.provenance?.config?.[key]; if($(id)&&valid(v)&&v>0) $(id).value=String(v); }
     runImages = images;
     render();
+    updateCompareRunOptions();
+    loadRunExtras(id, request);
     $("status").textContent =
       current.data_kind === "synthetic_fixture"
         ? "DỮ LIỆU KIỂM THỬ TỔNG HỢP · Chỉ dùng kiểm tra phần mềm"
@@ -576,6 +833,19 @@ $("run").onchange = async () => {
   }
 };
 $("class").onchange = render;
+if ($("diag-workflow")) $("diag-workflow").onchange = renderDiagnostics;
+if ($("compare-run")) $("compare-run").onchange = loadRunComparison;
+if ($("zoom-out")) $("zoom-out").onclick = () => applyZoom(canvasZoom - 25);
+if ($("zoom-in")) $("zoom-in").onclick = () => applyZoom(canvasZoom + 25);
+if ($("zoom-reset")) $("zoom-reset").onclick = () => applyZoom(100);
+if ($("download-png")) $("download-png").onclick = () => {
+  const canvas = $("canvas");
+  if (!canvas || typeof canvas.toDataURL !== "function" || !$("image")?.value) return;
+  const link = document.createElement("a");
+  link.href = canvas.toDataURL("image/png");
+  link.download = `frame-${$("image").value}-${$("workflow")?.value || "manual"}.png`;
+  link.click?.();
+};
 $("download").onclick = () => {
   if (current)
     save(`benchmark-${current.run_id}.json`, JSON.stringify(current, null, 2));
@@ -587,6 +857,17 @@ $("download-csv").onclick = () => {
       buildSummaryCsv(current, $("class").value),
       "text/csv;charset=utf-8",
     );
+};
+if ($("download-md")) $("download-md").onclick = async () => {
+  if (!current?.run_id) return;
+  try {
+    const res = await fetch(`/runs/${current.run_id}/report.md`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const markdown = await res.text();
+    save(`benchmark-${String(current.run_id).slice(0, 12)}.md`, markdown, "text/markdown;charset=utf-8");
+  } catch {
+    if ($("status")) $("status").textContent = "Không tải được báo cáo Markdown.";
+  }
 };
 // Vẽ ảnh gốc cùng hộp, bỏ phản hồi cũ khi người dùng đổi ảnh nhanh.
 function paintWorkflow(canvas, workflow, data, img) {
@@ -836,17 +1117,19 @@ for (const id of ["gt", "error-mode", "filter-tp", "filter-fp", "filter-fn", "co
   $(id).onchange = draw;
 json("/runs")
   .then(async (runs) => {
-    for (const r of runs) {
+    runsList = Array.isArray(runs) ? runs : [];
+    for (const r of runsList) {
       const option = document.createElement("option");
       option.value = r.run_id;
       const meta = [r.dataset, r.split, Number.isInteger(r.image_count) ? `${r.image_count} ảnh` : null].filter(Boolean).join(" · ");
       option.textContent = `${r.data_kind}${meta ? " · " + meta : ""} · ${r.run_id.slice(0, 12)}`;
       $("run").append(option);
     }
-    $("status").textContent = runs.length
+    updateCompareRunOptions();
+    $("status").textContent = runsList.length
       ? "Chọn run để xem kết quả."
       : "Chưa có benchmark. Chạy lệnh evaluate hoặc fixture kiểm thử theo README.";
-    if (runs.length && $("run") && !$("run").value) { $("run").value = runs[0].run_id; await $("run").onchange(); }
+    if (runsList.length && $("run") && !$("run").value) { $("run").value = runsList[0].run_id; await $("run").onchange(); }
   })
   .catch(
     (e) =>
