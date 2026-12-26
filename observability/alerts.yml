@@ -1,0 +1,23 @@
+groups:
+  - name: annotabench-golden-signals
+    rules:
+      - alert: AnnotaBenchHighErrorRate
+        expr: |
+          (rate(annotabench_http_errors_total[5m]) / clamp_min(rate(annotabench_http_requests_total[5m]), 0.001)) > 0.05
+        for: 5m
+        labels:
+          severity: critical
+          service: annotabench-m49
+        annotations:
+          summary: "AnnotaBench HTTP 5xx/4xx error rate > 5%"
+          runbook: "docs/operations/incident-runbook.md"
+
+      - alert: AnnotaBenchDown
+        expr: up{job="annotabench-portal"} == 0
+        for: 2m
+        labels:
+          severity: critical
+          service: annotabench-m49
+        annotations:
+          summary: "AnnotaBench portal scrape target unreachable"
+          runbook: "docs/operations/incident-runbook.md"

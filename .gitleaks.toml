@@ -1,0 +1,10 @@
+title = "AnnotaBench M49 Gitleaks Policy"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Synthetic test fixtures only"
+paths = [
+  '''^tests/''',
+]

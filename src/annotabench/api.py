@@ -4,6 +4,7 @@ import re
 import csv
 import math
 import threading
+import time
 import functools
 import json
 from datetime import datetime, timezone
@@ -53,6 +54,9 @@ STATIC = Path(__file__).parent / "static"
 AUTOMATION = Path(os.environ.get("ANNOTABENCH_AUTOMATION", "artifacts/automation")).resolve()
 TIMING_LOCK = threading.Lock()
 REFERENCE_LOCK = threading.Lock()
+METRICS_LOCK = threading.Lock()
+APP_STARTED_AT = time.monotonic()
+HTTP_METRICS = {"requests": 0, "errors": 0}
 MAX_REFERENCE_BYTES = 20 * 1024 * 1024
 
 
@@ -133,6 +137,8 @@ async def access_control(request, call_next):
         return response
 
     public = {"/health", "/login.html", "/login.js", "/style.css", "/auth/login"}
+    if path == "/metrics" and _is_loopback_direct(request):
+        public = public | {"/metrics"}
     demo = is_demo_request(request)
     local_review = (not demo) and is_local_review_request(request)
     if demo or local_review:
@@ -169,6 +175,10 @@ async def access_control(request, call_next):
             return secured(JSONResponse({"detail": "CSRF validation failed"}, status_code=403))
         request.state.actor = actor
     response = await call_next(request)
+    with METRICS_LOCK:
+        HTTP_METRICS["requests"] += 1
+        if response.status_code >= 500:
+            HTTP_METRICS["errors"] += 1
     return secured(response)
 
 
@@ -239,6 +249,33 @@ def health(request: Request):
             "demo_mode": os.environ.get("ANNOTABENCH_DEMO") == "1",
             "local_review_mode": os.environ.get("ANNOTABENCH_LOCAL_REVIEW") == "1" and os.environ.get("ANNOTABENCH_DEMO") != "1",
             "cvat_public_origin": os.environ.get("ANNOTABENCH_CVAT_PUBLIC", "http://localhost:8080").rstrip("/")}
+
+
+@app.get("/metrics", include_in_schema=False)
+def metrics(request: Request):
+    if not _is_loopback_direct(request):
+        raise HTTPException(403, "Metrics endpoint is loopback-only")
+    with METRICS_LOCK:
+        req_total = HTTP_METRICS["requests"]
+        err_total = HTTP_METRICS["errors"]
+    run_count = len([p for p in ROOT.iterdir() if p.is_dir()]) if ROOT.is_dir() else 0
+    uptime = max(0.0, time.monotonic() - APP_STARTED_AT)
+    payload = "\n".join([
+        "# HELP annotabench_process_uptime_seconds Seconds since server started.",
+        "# TYPE annotabench_process_uptime_seconds gauge",
+        f"annotabench_process_uptime_seconds {uptime:.3f}",
+        "# HELP annotabench_http_requests_total Total HTTP requests handled.",
+        "# TYPE annotabench_http_requests_total counter",
+        f"annotabench_http_requests_total {req_total}",
+        "# HELP annotabench_http_errors_total Total HTTP 5xx responses.",
+        "# TYPE annotabench_http_errors_total counter",
+        f"annotabench_http_errors_total {err_total}",
+        "# HELP annotabench_runs_total Total benchmark run directories present.",
+        "# TYPE annotabench_runs_total gauge",
+        f"annotabench_runs_total {run_count}",
+        "",
+    ])
+    return Response(content=payload, media_type="text/plain; version=0.0.4; charset=utf-8")
 
 
 # A1–A4 chỉ thấy task của mình; A5 xem thêm watcher, audit và cấu hình Pilot.

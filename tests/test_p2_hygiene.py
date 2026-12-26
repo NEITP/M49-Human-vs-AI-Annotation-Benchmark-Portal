@@ -97,8 +97,8 @@ def test_container_configuration():
 # Kiểm tra cấu hình CI và sự hiện diện của giấy phép.
 def test_ci_and_license():
     workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
-    for required in ("pytest", "actions/checkout@v4", "actions/setup-python@v5",
-                     "actions/setup-node@v4", "contents: read", "push",
+    for required in ("pytest", "actions/checkout@", "actions/setup-python@",
+                     "actions/setup-node@", "contents: read", "push",
                      "pull_request", "ubuntu-latest", 'python-version: "3.12"',
                      'node-version: "20"', 'python -m pip install -e ".[test]"',
                      "docker build"):

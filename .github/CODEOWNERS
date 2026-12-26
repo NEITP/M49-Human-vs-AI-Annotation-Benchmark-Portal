@@ -1,0 +1,12 @@
+# Default owner for all files
+* @NEITP
+
+# Security-sensitive paths require explicit review
+/.github/workflows/ @NEITP
+/infra/ @NEITP
+/Dockerfile @NEITP
+/compose.yaml @NEITP
+/SECURITY.md @NEITP
+/src/annotabench/access.py @NEITP
+/src/annotabench/api.py @NEITP
+/src/annotabench/references.py @NEITP
