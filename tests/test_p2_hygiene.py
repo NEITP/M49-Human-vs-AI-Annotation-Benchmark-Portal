@@ -68,7 +68,8 @@ def test_prepare_skips_crowd_and_preserves_regular_boxes(tmp_path, include_crowd
 def test_container_configuration():
     dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
     compose = (ROOT / "compose.yaml").read_text(encoding="utf-8")
-    assert "FROM python:3.12-slim" in dockerfile
+    assert "python:3.12-slim@sha256:" in dockerfile
+    assert "FROM ${PYTHON_IMAGE}" in dockerfile
     assert "WORKDIR /app" in dockerfile
     assert re.search(r"^USER\s+annotabench\s*$", dockerfile, re.MULTILINE)
     assert "HEALTHCHECK" in dockerfile
